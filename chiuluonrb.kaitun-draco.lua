@@ -1,14 +1,14 @@
 --[[
 HRB - CHIU LUON RB | KAITUN DRACO
-Build: 2.5.2 - image-only UI enforced; 4 fixed PNG assets; fresh asset cache
+Build: 2.5.3 - image-only UI; assets loaded from dedicated image repository
 
-ASSET REQUIREMENTS (GitHub repository root):
+ASSET REQUIREMENTS (repository Chiuluonrb1/chiuluonrb.kaitun-draco.lua, branch main root):
   1.png
   2.png
   4.png
   3.png
 Raw base:
-  https://raw.githubusercontent.com/Chiuluonrb1/kaitun-draco/main/
+  https://raw.githubusercontent.com/Chiuluonrb1/chiuluonrb.kaitun-draco.lua/main/
 
 IMPORTANT HONEST STATUS:
 - Includes executor capability detection, request/HttpGet image download fallback, image cache, clipboard fallback,
@@ -37,7 +37,7 @@ local CONFIG = {
     Title = "HRB - Chiu Luon RB",
     Subtitle = "KAITUN DRACO",
     KeyURL = "https://Chiuluonrb.pythonanywhere.com",
-    ImageBase = "https://raw.githubusercontent.com/Chiuluonrb1/kaitun-draco/main/",
+    ImageBase = "https://raw.githubusercontent.com/Chiuluonrb1/chiuluonrb.kaitun-draco.lua/main/",
     Images = { GetKey = "1.png", Confirm = "2.png", MainMenu = "4.png", Button = "3.png" },
     ImageOrder = { "GetKey", "Confirm", "MainMenu" },
     AssetVersion = "20261224f", -- Đổi version để tránh dùng lại PNG cũ trong cache.
