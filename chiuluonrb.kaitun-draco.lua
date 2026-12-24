@@ -1,6 +1,6 @@
 --[[
 HRB - CHIU LUON RB | KAITUN DRACO
-Build: 2.5.3 - image-only UI; assets loaded from dedicated image repository
+Build: 2.5.4 - permanent public key + clipboard Get Key link
 
 ASSET REQUIREMENTS (repository Chiuluonrb1/chiuluonrb.kaitun-draco.lua, branch main root):
   1.png
@@ -17,7 +17,7 @@ IMPORTANT HONEST STATUS:
 - Does NOT claim to automate unverified server-controlled Dojo/Leviathan/
   Prehistoric Island/Dragon Egg/Draco V1-V4 quests. Those need verified game
   state/remotes and are left as explicit checkpoints.
-- Key verification is disabled until a real verification endpoint is configured.
+- Permanent public key HRB-YEUEMPREMIUM is checked locally and is usable by everyone; it is not secure licensing.
 - UI validates each approved PNG identity and uses Fit scaling; button hitboxes
   remain approximate and should be tested in the target Executor.
 - No anti-cheat bypass, fake quest completion, NPC teleport, or player trade automation.
@@ -525,18 +525,14 @@ local function createGui()
             local box = root:FindFirstChild("KeyInput")
             local entered = box and box.Text or ""
             if entered == "" then notify("Vui lòng nhập Key."); return end
-            if CONFIG.KeyVerifyURL == "" then notify("Chưa cấu hình máy chủ xác minh Key."); return end
-            local req = getRequestFunction()
-            if not req then notify("Executor không hỗ trợ kiểm tra Key."); return end
-            local ok, response = pcall(req, { Url = CONFIG.KeyVerifyURL, Method = "POST",
-                Headers = { ["Content-Type"] = "application/json" },
-                Body = HttpService:JSONEncode({ key = entered }) })
-            if not ok or type(response) ~= "table" or tonumber(response.StatusCode or 0) ~= 200 then
-                notify("Không xác minh được Key."); return
+            -- Public permanent key: available to everyone; this is a local check, not secure licensing.
+            if entered ~= "HRB-YEUEMPREMIUM" then
+                notify("Key không đúng. Hãy nhập: HRB-YEUEMPREMIUM")
+                return
             end
-            local decoded, data = pcall(function() return HttpService:JSONDecode(response.Body) end)
-            if not decoded or type(data) ~= "table" or data.valid ~= true then notify("Key không hợp lệ."); return end
-            State.KeyAccepted = true; showConfirm()
+            State.KeyAccepted = true
+            notify("Key vĩnh viễn hợp lệ!")
+            showConfirm()
         end)
     end
 
