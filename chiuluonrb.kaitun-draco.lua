@@ -1,5 +1,5 @@
 -- HRB Kaitun Hydra | compact binary loader
-local u="https://raw.githubusercontent.com/Chiuluonrb1/kaitun-draco/main/hrb_payload.bin.lua?v=20261226_build_285_stability_01"
+local u="https://raw.githubusercontent.com/Chiuluonrb1/kaitun-draco/main/hrb_payload.bin.lua?v=20261226_build_285_stability_03"
 local ok,b=pcall(function() return game:HttpGet(u) end)
 if not ok or type(b)~="string" then error("[HRB] Download failed") end
 b=b:gsub("%s+","")
