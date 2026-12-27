@@ -1,0 +1,48 @@
+{
+  "protocol": "kaitun-draco-bridge",
+  "version": 1,
+  "proposal_id": "bootstrap-41012aa875b5",
+  "tested_at_utc": "2026-12-27T16:35:39.057617+00:00",
+  "result": "passed",
+  "checks": [
+    "github_authentication",
+    "bridge_branch_access",
+    "five_allowlisted_files_downloaded",
+    "protocol_identity_validated",
+    "security_policy_validated",
+    "local_report_created"
+  ],
+  "notes": [
+    "Bootstrap connection test only.",
+    "No proposal code was executed.",
+    "No main branch files were modified.",
+    "No live script was overwritten.",
+    "No secrets or tokens were included.",
+    "All downloaded files were stored in staging."
+  ],
+  "repository": "Chiuluonrb1/kaitun-draco",
+  "branch": "bridge/house2-bootstrap",
+  "commit": "c3c5615b18af00981c9e3ffc2aa8304031181d67",
+  "downloaded_files": [
+    {
+      "path": "bridge/README.md",
+      "bytes": 1348
+    },
+    {
+      "path": "bridge/protocol-v1.json",
+      "bytes": 1027
+    },
+    {
+      "path": "bridge/inbox/README.md",
+      "bytes": 370
+    },
+    {
+      "path": "bridge/outbox/README.md",
+      "bytes": 321
+    },
+    {
+      "path": "bridge/termux/README.md",
+      "bytes": 607
+    }
+  ]
+}
