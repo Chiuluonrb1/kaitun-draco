@@ -26,6 +26,42 @@ MAX_BYTES = 300_000
 class UpdateError(Exception):
     pass
 
+def ensure_dirs(base, *parts):
+    base = pathlib.Path(base)
+    if base.is_symlink():
+        raise UpdateError("Unsafe symbolic-link root")
+    base.mkdir(parents=True, exist_ok=True)
+    current = base
+    for part in parts:
+        current = current / part
+        if current.is_symlink():
+            raise UpdateError("Unsafe symbolic-link directory")
+        current.mkdir(exist_ok=True)
+        if not current.is_dir() or not current.resolve().is_relative_to(base.resolve()):
+            raise UpdateError("Unsafe directory path")
+    return current
+
+def atomic_write(path, data, mode=0o600):
+    path = pathlib.Path(path)
+    if path.is_symlink():
+        raise UpdateError("Refusing symbolic-link target")
+    temp = path.with_name(path.name + ".new")
+    if temp.exists() or temp.is_symlink():
+        raise UpdateError("Safe temporary path already exists")
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+    except Exception:
+        try:
+            temp.unlink()
+        except OSError:
+            pass
+        raise
+
 def api(path, method="GET", payload=None):
     if not TOKEN.is_file() or TOKEN.is_symlink():
         raise UpdateError("Local token file missing or unsafe")
@@ -134,15 +170,16 @@ def main():
     if actual != manifest["sha256"]:
         raise UpdateError("Candidate SHA-256 mismatch; local runner was not changed")
 
-    ROOT.mkdir(parents=True, exist_ok=True)
-    stage_dir = ROOT / "staging" / "updates" / update_id
-    stage_dir.mkdir(parents=True, exist_ok=True)
-    if stage_dir.is_symlink():
-        raise UpdateError("Unsafe update staging directory")
+    stage_dir = ensure_dirs(ROOT, "staging", "updates", update_id)
     staged = stage_dir / "bridge.py"
-    staged.write_bytes(candidate)
+    atomic_write(staged, candidate)
+    staged_check = stage_dir / ("candidate-" + actual[:12] + ".pyc")
+    if staged_check.is_symlink():
+        raise UpdateError("Unsafe candidate syntax-check path")
+    if staged_check.exists():
+        staged_check.unlink()
     try:
-        py_compile.compile(str(staged), cfile=str(stage_dir / "bridge.pyc"), doraise=True)
+        py_compile.compile(str(staged), cfile=str(staged_check), doraise=True)
     except py_compile.PyCompileError:
         raise UpdateError("Candidate Python syntax check failed; local runner was not changed") from None
 
@@ -155,22 +192,29 @@ def main():
 
     if not RUNNER.is_file() or RUNNER.is_symlink():
         raise UpdateError("Installed runner missing or unsafe")
-    backups = ROOT / "backups" / "bridge-updates"
-    backups.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    backups = ensure_dirs(ROOT, "backups", "bridge-updates")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     backup = backups / ("bridge.py." + stamp + ".bak")
     old = RUNNER.read_bytes()
-    backup.write_bytes(old)
+    atomic_write(backup, old)
     temp = ROOT / "bridge.py.update-tmp"
-    temp.write_bytes(candidate)
+    atomic_write(temp, candidate)
     os.chmod(temp, 0o700)
     os.replace(temp, RUNNER)
 
+    installed_check = stage_dir / ("installed-" + actual[:12] + ".pyc")
+    if installed_check.is_symlink():
+        rollback = ROOT / "bridge.py.rollback-tmp"
+        atomic_write(rollback, old)
+        os.replace(rollback, RUNNER)
+        raise UpdateError("Unsafe installed syntax-check path; previous version restored")
+    if installed_check.exists():
+        installed_check.unlink()
     try:
-        py_compile.compile(str(RUNNER), cfile=str(stage_dir / "installed-check.pyc"), doraise=True)
+        py_compile.compile(str(RUNNER), cfile=str(installed_check), doraise=True)
     except py_compile.PyCompileError:
         rollback = ROOT / "bridge.py.rollback-tmp"
-        rollback.write_bytes(old)
+        atomic_write(rollback, old)
         os.replace(rollback, RUNNER)
         raise UpdateError("Installed runner failed syntax check; previous version restored") from None
 
@@ -186,7 +230,13 @@ def main():
         "syntax_check": "passed",
         "live_game_scripts_modified": False
     }
-    remote = report_upload(update_id, report)
+    try:
+        remote = report_upload(update_id, report)
+    except Exception:
+        rollback = ROOT / "bridge.py.rollback-tmp"
+        atomic_write(rollback, old)
+        os.replace(rollback, RUNNER)
+        raise UpdateError("Update report could not be verified; previous runner restored") from None
     print("UPDATE_APPLIED:", update_id)
     print("BACKUP_CREATED:", backup)
     print("REPORT_UPLOADED_VERIFIED:", remote)
