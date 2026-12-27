@@ -184,7 +184,7 @@ def main():
         staged_check.unlink()
     try:
         py_compile.compile(str(staged), cfile=str(staged_check), doraise=True)
-    except py_compile.PyCompileError:
+    except (py_compile.PyCompileError, OSError):
         raise UpdateError("Candidate Python syntax check failed; local runner was not changed") from None
 
     if args.check:
@@ -216,7 +216,7 @@ def main():
         installed_check.unlink()
     try:
         py_compile.compile(str(RUNNER), cfile=str(installed_check), doraise=True)
-    except py_compile.PyCompileError:
+    except (py_compile.PyCompileError, OSError):
         rollback = ROOT / ("bridge.py.rollback-" + stamp)
         atomic_write(rollback, old)
         os.replace(rollback, RUNNER)
