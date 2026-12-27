@@ -304,7 +304,12 @@ def scan(retry=False):
     print("HOUSE3_SCAN_START")
     protocol_check()
     print("PROTOCOL_VALID")
-    listing = api(cpath("bridge/inbox", BRANCH))
+    try:
+        listing = api(cpath("bridge/inbox", BRANCH))
+    except ApiError as e:
+        if e.status != 404:
+            raise
+        listing = []
     if not isinstance(listing, list):
         raise BridgeError("Inbox is not a directory")
     ids = sorted(x["name"] for x in listing if x.get("type") == "dir" and isinstance(x.get("name"), str))
