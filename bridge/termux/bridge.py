@@ -32,7 +32,7 @@ def now():
 
 def runner_blob_sha():
     raw = pathlib.Path(__file__).read_bytes()
-    header = b"blob " + str(len(raw)).encode("ascii") + b"\\0"
+    header = b"blob " + str(len(raw)).encode("ascii") + b"\0"
     return hashlib.sha1(header + raw).hexdigest()
 
 def atomic_local_write(path, raw, base, mode=0o600):
