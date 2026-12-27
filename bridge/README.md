@@ -18,7 +18,8 @@ This directory defines the GitHub-side exchange point between ChatGPT and the Te
 - `PROPOSAL_FORMAT.md`: complete proposal authoring instructions.
 - `inbox/<proposal_id>/proposal.json`: proposal manifest.
 - `outbox/`: sanitized Termux reports.
-- `termux/README.md`: Termux connector behavior.
+- `termux/README.md`: Termux connector behavior and safety rules.
+- `termux/bridge.py`: versioned House 3 runner source.
 
 ## Intended flow
 
