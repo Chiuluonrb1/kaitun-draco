@@ -38,10 +38,22 @@ def runner_blob_sha():
 def atomic_local_write(path, raw, base, mode=0o600):
     path = pathlib.Path(path)
     base = pathlib.Path(base).resolve()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    parent = path.parent.resolve()
-    if not parent.is_relative_to(base):
-        raise BridgeError("Local write path escaped its allowed root")
+    try:
+        relative_parent = path.parent.relative_to(base)
+    except ValueError:
+        raise BridgeError("Local write path escaped its allowed root") from None
+    parent = base
+    for part in relative_parent.parts:
+        parent = parent / part
+        if parent.is_symlink():
+            raise BridgeError("Refusing symlink in local write path")
+        if parent.exists():
+            if not parent.is_dir():
+                raise BridgeError("Local write parent is not a directory")
+        else:
+            parent.mkdir()
+        if not parent.resolve().is_relative_to(base):
+            raise BridgeError("Local write path escaped its allowed root")
     if path.is_symlink() or (path.exists() and not path.is_file()):
         raise BridgeError("Refusing unsafe local write target")
     fd, temporary = tempfile.mkstemp(prefix="." + path.name + ".", suffix=".tmp", dir=str(parent))
@@ -126,12 +138,6 @@ def branch_sha(branch):
     return d["object"]["sha"]
 
 def safe_write(path, raw, base):
-    base = pathlib.Path(base).resolve()
-    path = pathlib.Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    parent = path.parent.resolve()
-    if not parent.is_relative_to(base):
-        raise BridgeError("Staging path escaped root")
     atomic_local_write(path, raw, base)
 
 def protocol_check():
