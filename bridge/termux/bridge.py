@@ -37,6 +37,8 @@ def setup():
             raise BridgeError("Unsafe symbolic-link directory")
     if not TOKEN.is_file() or TOKEN.is_symlink() or not TOKEN.read_text().strip():
         raise BridgeError("Token file missing, unsafe, or empty")
+    if TOKEN.stat().st_mode & 0o077:
+        raise BridgeError("Token file permissions must be 600")
     logging.basicConfig(
         filename=str(LOGS / "bridge.log"),
         level=logging.INFO,
