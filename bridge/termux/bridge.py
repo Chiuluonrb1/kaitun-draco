@@ -209,7 +209,7 @@ def static_check(files):
     checks = []
     for f in files:
         try:
-            r = subprocess.run([compiler, "--text", str(f)], capture_output=True, text=True, timeout=90)
+            r = subprocess.run([compiler, "text", str(f)], capture_output=True, text=True, timeout=90)
         except subprocess.TimeoutExpired:
             return "blocked", ["Luau compiler timed out"]
         except OSError:
