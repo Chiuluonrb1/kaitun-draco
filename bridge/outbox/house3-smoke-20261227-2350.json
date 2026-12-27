@@ -2,30 +2,17 @@
   "protocol": "kaitun-draco-bridge",
   "version": 1,
   "proposal_id": "house3-smoke-20261227-2350",
-  "tested_at_utc": "2026-12-27T16:53:51.150579+00:00",
-  "result": "passed",
+  "tested_at_utc": "2026-12-27T20:29:09.683880+00:00",
+  "result": "failed",
   "checks": [
-    "manifest_valid",
-    "source_branch_valid",
-    "target_paths_allowlisted",
-    "files_staged",
-    "candidate_code_not_executed",
-    "Luau static compilation passed for chiuluonrb.kaitun-draco.lua"
+    "proposal_processing_started"
   ],
   "notes": [
-    "Static checks only; candidate code was never executed.",
-    "A passed result is not runtime validation or promotion approval.",
-    "main and live Kaitun Draco files were not modified."
+    "Validation or staging failed: GitHub connection failed or timed out"
   ],
   "source_branch": "bridge/proposals/house3-smoke-20261227-2350",
-  "source_commit": "0f99f41dcc90558f8c7bec11a7cb7a763b761de1",
-  "files": [
-    {
-      "path": "chiuluonrb.kaitun-draco.lua",
-      "bytes": 140,
-      "blob_sha": "a4fdd9222d0b6da100764c91b1c1ebd1bc77f1d9"
-    }
-  ],
+  "source_commit": null,
+  "files": [],
   "execution_performed": false,
   "main_modified": false,
   "live_script_modified": false
