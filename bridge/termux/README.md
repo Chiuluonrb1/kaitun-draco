@@ -1,13 +1,25 @@
-# Termux endpoint — implementation pending
+# Termux endpoint
 
-The Termux-side connector will be supplied only after the GitHub-side bridge contract is reviewed.
+The Termux connector is `~/kaitun-draco-bridge/bridge.py`.
 
-Its responsibilities will be:
-1. authenticate to GitHub using a narrowly scoped credential stored locally in Termux;
-2. fetch only approved bridge paths and branches;
-3. validate the protocol and path allowlist;
-4. test proposals in a staging directory;
-5. publish sanitized test reports;
-6. never upload local secrets or automatically replace the live Kaitun Draco script.
+## Responsibilities
 
-The credential must never be pasted into chat or committed to this public repository.
+1. Read the narrowly scoped GitHub token from the local config file only.
+2. Read the bridge branch and discover proposal manifests under `bridge/inbox/`.
+3. Validate protocol identity, proposal ID, source branch, target paths, timestamps, and file-size limits.
+4. Download only the two allowlisted Lua files from the exact proposal branch into a unique staging directory.
+5. Never execute downloaded code.
+6. Run a static Luau syntax check only when `luau-compile` is installed. If unavailable, report `blocked`; do not substitute a standard Lua parser for Luau.
+7. Publish sanitized reports to `bridge/outbox/` and verify each upload by reading it back.
+8. Track processed proposal IDs locally to avoid repeated processing.
+9. Default to one scan. Continuous polling requires an explicit `--watch` flag.
+
+## Local safety
+
+- Token location: `config/github_token`, permission mode `600`.
+- State, logs, reports, and staging remain under `~/kaitun-draco-bridge/`.
+- Never print or upload the token.
+- Never upload local logs, environment variables, or private account data.
+- Never write to `main`, the live script, or any path outside the staging directory.
+
+A `passed` result means only that the declared files passed the available static checks. It is not a runtime test and does not authorize promotion.
