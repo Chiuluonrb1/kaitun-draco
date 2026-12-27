@@ -1,0 +1,11 @@
+{
+  "protocol": "kaitun-draco-bridge",
+  "version": 1,
+  "proposal_id": "house3-smoke-20261227-2350",
+  "created_at_utc": "2026-12-27T16:50:00Z",
+  "source_branch": "bridge/proposals/house3-smoke-20261227-2350",
+  "target_files": [
+    "chiuluonrb.kaitun-draco.lua"
+  ],
+  "change_summary": "Harmless Luau compiler smoke test in isolated proposal branch; no live script promotion."
+}
