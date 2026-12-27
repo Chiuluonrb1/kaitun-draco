@@ -1,9 +1,0 @@
-{
-  "protocol": "kaitun-draco-bridge-update",
-  "version": 1,
-  "update_id": "bridge-smoke-20261228-0000",
-  "target_path": "bridge.py",
-  "candidate_path": "bridge/updates/bridge-smoke-20261228-0000/bridge.py",
-  "sha256": "4fc0cba58c1a9e4f376c82a3083d4712142fce9adcc6e21b382ab6f7f566a707",
-  "change_summary": "Behavior-preserving smoke test: current House 3 bridge runner with one explanatory comment appended; no functional changes."
-}
