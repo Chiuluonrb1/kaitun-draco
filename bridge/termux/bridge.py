@@ -300,28 +300,103 @@ def process(pid, state, retry):
     print("PROPOSAL_RESULT:", report["result"])
     print("REPORT_UPLOADED_VERIFIED:", remote)
 
-def scan(retry=False):
-    print("HOUSE3_SCAN_START")
-    protocol_check()
-    print("PROTOCOL_VALID")
+def health_report_upload(report):
+    path = "bridge/outbox/house3-health.json"
+    enc = urllib.parse.quote(path, safe="/")
+    sha = None
     try:
-        listing = api(cpath("bridge/inbox", BRANCH))
+        old = api(cpath(path, BRANCH))
+        if old.get("type") == "file":
+            sha = old.get("sha")
     except ApiError as e:
         if e.status != 404:
             raise
-        listing = []
-    if not isinstance(listing, list):
-        raise BridgeError("Inbox is not a directory")
-    ids = sorted(x["name"] for x in listing if x.get("type") == "dir" and isinstance(x.get("name"), str))
-    if len(ids) > 50:
-        raise BridgeError("Inbox exceeds 50 proposal folders")
-    if not ids:
-        print("NO_PROPOSALS_IN_INBOX")
-        return
-    state = state_load()
-    for pid in ids:
-        process(pid, state, retry)
-    print("HOUSE3_SCAN_COMPLETE")
+    raw = json.dumps(report, ensure_ascii=False, indent=2).encode()
+    payload = {
+        "message": "House 3 health report " + report["checked_at_utc"],
+        "branch": BRANCH,
+        "content": base64.b64encode(raw).decode()
+    }
+    if sha:
+        payload["sha"] = sha
+    api(f"/repos/{REPO}/contents/{enc}", "PUT", payload)
+    check = decode_file(api(cpath(path, BRANCH)), MAX_META)
+    if json.loads(check.decode()) != report:
+        raise BridgeError("Health report read-back verification failed")
+    return path
+
+def scan(retry=False, watch=False):
+    started = now()
+    result = "passed"
+    error = None
+    proposal_count = 0
+    outcomes = {"passed": 0, "failed": 0, "blocked": 0}
+    checks = []
+    print("HOUSE3_SCAN_START")
+    try:
+        protocol_check()
+        checks.append("protocol_valid")
+        print("PROTOCOL_VALID")
+        try:
+            listing = api(cpath("bridge/inbox", BRANCH))
+        except ApiError as e:
+            if e.status != 404:
+                raise
+            listing = []
+        if not isinstance(listing, list):
+            raise BridgeError("Inbox is not a directory")
+        ids = sorted(x["name"] for x in listing if x.get("type") == "dir" and isinstance(x.get("name"), str))
+        if len(ids) > 50:
+            raise BridgeError("Inbox exceeds 50 proposal folders")
+        proposal_count = len(ids)
+        checks.append("inbox_read")
+        if not ids:
+            print("NO_PROPOSALS_IN_INBOX")
+        else:
+            state = state_load()
+            for pid in ids:
+                process(pid, state, retry)
+                item = state["processed"].get(pid, {})
+                outcome = item.get("result")
+                if outcome in outcomes:
+                    outcomes[outcome] += 1
+            checks.append("proposal_processing_completed")
+        print("HOUSE3_SCAN_COMPLETE")
+    except Exception as e:
+        result = "failed"
+        error = type(e).__name__ + ": " + str(e)[:500]
+        logging.exception("House 3 scan failed")
+        print("SCAN_ERROR:", error)
+    report = {
+        "protocol": "kaitun-draco-house3-health",
+        "version": 1,
+        "checked_at_utc": now(),
+        "scan_started_at_utc": started,
+        "scan_result": result,
+        "watch_mode": bool(watch),
+        "poll_seconds": POLL if watch else None,
+        "proposals_seen": proposal_count,
+        "proposal_results": outcomes,
+        "checks": checks,
+        "error": error,
+        "python_version": sys.version.split()[0],
+        "execution_performed": False,
+        "main_modified": False,
+        "live_script_modified": False
+    }
+    local = REPORTS / "house3-health.json"
+    tmp = local.with_suffix(".tmp")
+    tmp.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(local)
+    try:
+        remote = health_report_upload(report)
+        print("[SUCCESS] HOUSE3_HEALTH_REPORTED:", remote)
+    except Exception as e:
+        logging.exception("House 3 health report upload failed")
+        print("[ERROR] HOUSE3_HEALTH_REPORT_UPLOAD_FAILED:", type(e).__name__)
+        raise BridgeError("Health report could not be uploaded and verified") from None
+    if result != "passed":
+        raise BridgeError("House 3 scan failed; see the verified health report")
 
 def main():
     parser = argparse.ArgumentParser()
@@ -336,13 +411,13 @@ def main():
             print("HOUSE3_ALREADY_RUNNING")
             return 2
         if not args.watch:
-            scan(args.retry)
+            scan(args.retry, watch=False)
             return 0
         print("HOUSE3_WATCH_ACTIVE; Ctrl+C stops it")
         try:
             while True:
                 try:
-                    scan(args.retry)
+                    scan(args.retry, watch=True)
                 except Exception as e:
                     logging.exception("Watch scan failed")
                     print("SCAN_ERROR:", str(e))
