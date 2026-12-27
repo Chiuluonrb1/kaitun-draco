@@ -12,6 +12,9 @@
     "promotion_requires_user_approval": true
   },
   "proposal": {
+    "manifest_path": "bridge/inbox/<proposal_id>/proposal.json",
+    "payload_source_branch_prefix": "bridge/proposals/",
+    "source_branch_format": "bridge/proposals/<proposal_id>",
     "required_fields": [
       "protocol",
       "version",
@@ -21,7 +24,15 @@
       "target_files",
       "change_summary"
     ],
-    "target_files_must_be_allowlisted": true
+    "target_files_allowlist": [
+      "chiuluonrb.kaitun-draco.lua",
+      "hrb_payload.bin.lua"
+    ],
+    "target_files_must_be_allowlisted": true,
+    "proposal_id_pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+    "max_file_bytes": 2097152,
+    "payload_encoding": "UTF-8 text",
+    "source_branch_must_match_proposal_id": true
   },
   "test_report": {
     "required_fields": [
@@ -45,5 +56,13 @@
       "private_user_data",
       "full_environment_dump"
     ]
+  },
+  "connector": {
+    "default_mode": "once",
+    "watch_mode_requires_explicit_flag": true,
+    "poll_interval_seconds": 60,
+    "downloaded_code_must_never_be_executed": true,
+    "static_lua_check": "luau-compile required; if unavailable, report blocked",
+    "staging_only": true
   }
 }
