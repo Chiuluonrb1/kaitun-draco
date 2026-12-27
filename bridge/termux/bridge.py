@@ -325,6 +325,30 @@ def health_report_upload(report):
         raise BridgeError("Health report read-back verification failed")
     return path
 
+def health_upload_due(report):
+    if report.get("scan_result") != "passed":
+        return True
+    state_path = ROOT / "config/health-last-upload.json"
+    if state_path.is_symlink() or not state_path.is_file():
+        return True
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        last = datetime.fromisoformat(state["uploaded_at_utc"])
+        current = datetime.fromisoformat(report["checked_at_utc"])
+        return (current - last).total_seconds() >= 300
+    except Exception:
+        return True
+
+def save_health_upload_time(timestamp):
+    state_path = ROOT / "config/health-last-upload.json"
+    if state_path.is_symlink():
+        raise BridgeError("Unsafe health heartbeat state symlink")
+    tmp = state_path.with_suffix(".tmp")
+    if tmp.is_symlink():
+        raise BridgeError("Unsafe health heartbeat temporary symlink")
+    tmp.write_text(json.dumps({"uploaded_at_utc": timestamp}), encoding="utf-8")
+    tmp.replace(state_path)
+
 def scan(retry=False, watch=False):
     started = now()
     result = "passed"
@@ -389,8 +413,12 @@ def scan(retry=False, watch=False):
     tmp.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     tmp.replace(local)
     try:
-        remote = health_report_upload(report)
-        print("[SUCCESS] HOUSE3_HEALTH_REPORTED:", remote)
+        if health_upload_due(report):
+            remote = health_report_upload(report)
+            save_health_upload_time(report["checked_at_utc"])
+            print("[SUCCESS] HOUSE3_HEALTH_REPORTED:", remote)
+        else:
+            print("[INFO] HOUSE3_HEARTBEAT_THROTTLED: next upload within 300 seconds")
     except Exception as e:
         logging.exception("House 3 health report upload failed")
         print("[ERROR] HOUSE3_HEALTH_REPORT_UPLOAD_FAILED:", type(e).__name__)
