@@ -231,7 +231,7 @@ def main():
         "result": "applied",
         "target": "bridge.py",
         "sha256": actual,
-        "backup": str(backup),
+        "backup": backup.relative_to(ROOT).as_posix(),
         "applied_at_utc": datetime.now(timezone.utc).isoformat(),
         "syntax_check": "passed",
         "live_game_scripts_modified": False
