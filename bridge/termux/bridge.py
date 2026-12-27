@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import argparse, base64, fcntl, json, logging, pathlib, re, shutil, subprocess, sys, time
+import argparse, base64, fcntl, hashlib, json, logging, os, pathlib, re, shutil, subprocess, sys, tempfile, time
 import urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
 
@@ -30,6 +30,39 @@ class ApiError(BridgeError):
 def now():
     return datetime.now(timezone.utc).isoformat()
 
+def runner_blob_sha():
+    raw = pathlib.Path(__file__).read_bytes()
+    header = b"blob " + str(len(raw)).encode("ascii") + b"\\0"
+    return hashlib.sha1(header + raw).hexdigest()
+
+def atomic_local_write(path, raw, base, mode=0o600):
+    path = pathlib.Path(path)
+    base = pathlib.Path(base).resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    parent = path.parent.resolve()
+    if not parent.is_relative_to(base):
+        raise BridgeError("Local write path escaped its allowed root")
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise BridgeError("Refusing unsafe local write target")
+    fd, temporary = tempfile.mkstemp(prefix="." + path.name + ".", suffix=".tmp", dir=str(parent))
+    try:
+        os.fchmod(fd, mode)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
 def setup():
     for p in (ROOT, ROOT / "config", STAGE, REPORTS, LOGS):
         p.mkdir(parents=True, exist_ok=True)
@@ -39,8 +72,13 @@ def setup():
         raise BridgeError("Token file missing, unsafe, or empty")
     if TOKEN.stat().st_mode & 0o077:
         raise BridgeError("Token file permissions must be 600")
+    log_path = LOGS / "bridge.log"
+    if log_path.is_symlink() or (log_path.exists() and not log_path.is_file()):
+        raise BridgeError("Unsafe local log path")
+    if LOCK.is_symlink() or (LOCK.exists() and not LOCK.is_file()):
+        raise BridgeError("Unsafe local runner lock path")
     logging.basicConfig(
-        filename=str(LOGS / "bridge.log"),
+        filename=str(log_path),
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s"
     )
@@ -88,17 +126,13 @@ def branch_sha(branch):
     return d["object"]["sha"]
 
 def safe_write(path, raw, base):
-    base = base.resolve()
+    base = pathlib.Path(base).resolve()
+    path = pathlib.Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    if path.is_symlink() or path.parent.is_symlink():
-        raise BridgeError("Refusing symlink staging path")
-    if not path.resolve().is_relative_to(base):
+    parent = path.parent.resolve()
+    if not parent.is_relative_to(base):
         raise BridgeError("Staging path escaped root")
-    tmp = path.with_name(path.name + ".tmp")
-    if tmp.exists() or tmp.is_symlink():
-        tmp.unlink()
-    tmp.write_bytes(raw)
-    tmp.replace(path)
+    atomic_local_write(path, raw, base)
 
 def protocol_check():
     p = api(cpath("bridge/protocol-v1.json", BRANCH))
@@ -135,20 +169,23 @@ def protocol_check():
     safe_write(STAGE / "house2-bootstrap/bridge/protocol-v1.json", raw, STAGE)
 
 def state_load():
+    if STATE.is_symlink():
+        raise BridgeError("Local state path is an unsafe symbolic link")
     if not STATE.exists():
         return {"processed": {}}
+    if not STATE.is_file():
+        raise BridgeError("Local state path is not a regular file")
     try:
-        d = json.loads(STATE.read_text())
-        if not isinstance(d.get("processed"), dict):
+        d = json.loads(STATE.read_text(encoding="utf-8"))
+        if not isinstance(d, dict) or not isinstance(d.get("processed"), dict):
             raise ValueError
         return d
     except Exception:
         raise BridgeError("Local state file is invalid; preserve it for inspection") from None
 
 def state_save(s):
-    t = STATE.with_suffix(".tmp")
-    t.write_text(json.dumps(s, indent=2), encoding="utf-8")
-    t.replace(STATE)
+    raw = json.dumps(s, indent=2).encode("utf-8")
+    atomic_local_write(STATE, raw, ROOT)
 
 def report_upload(report):
     path = f"bridge/outbox/{report['proposal_id']}.json"
@@ -288,9 +325,8 @@ def process(pid, state, retry):
         report = make_report(pid, "failed", ["proposal_processing_started"],
                              ["Internal error; details remain in local log."], source, commit, files)
     local = REPORTS / (pid + ".json")
-    tmp = local.with_suffix(".tmp")
-    tmp.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(local)
+    raw_report = json.dumps(report, ensure_ascii=False, indent=2).encode("utf-8")
+    atomic_local_write(local, raw_report, ROOT)
     remote = report_upload(report)
     state["processed"][pid] = {
         "source_commit": commit,
@@ -331,25 +367,27 @@ def health_upload_due(report):
     if report.get("scan_result") != "passed":
         return True
     state_path = ROOT / "config/health-last-upload.json"
-    if state_path.is_symlink() or not state_path.is_file():
+    if state_path.is_symlink():
+        raise BridgeError("Unsafe health heartbeat state symlink")
+    if not state_path.exists():
         return True
+    if not state_path.is_file():
+        raise BridgeError("Unsafe health heartbeat state path")
     try:
         state = json.loads(state_path.read_text(encoding="utf-8"))
         last = datetime.fromisoformat(state["uploaded_at_utc"])
         current = datetime.fromisoformat(report["checked_at_utc"])
-        return (current - last).total_seconds() >= 300
+        elapsed = (current - last).total_seconds()
+        return elapsed < 0 or elapsed >= 300
+    except BridgeError:
+        raise
     except Exception:
         return True
 
 def save_health_upload_time(timestamp):
     state_path = ROOT / "config/health-last-upload.json"
-    if state_path.is_symlink():
-        raise BridgeError("Unsafe health heartbeat state symlink")
-    tmp = state_path.with_suffix(".tmp")
-    if tmp.is_symlink():
-        raise BridgeError("Unsafe health heartbeat temporary symlink")
-    tmp.write_text(json.dumps({"uploaded_at_utc": timestamp}), encoding="utf-8")
-    tmp.replace(state_path)
+    raw = json.dumps({"uploaded_at_utc": timestamp}).encode("utf-8")
+    atomic_local_write(state_path, raw, ROOT)
 
 def scan(retry=False, watch=False):
     started = now()
@@ -406,14 +444,14 @@ def scan(retry=False, watch=False):
         "checks": checks,
         "error": error,
         "python_version": sys.version.split()[0],
+        "runner_blob_sha": runner_blob_sha(),
         "execution_performed": False,
         "main_modified": False,
         "live_script_modified": False
     }
     local = REPORTS / "house3-health.json"
-    tmp = local.with_suffix(".tmp")
-    tmp.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(local)
+    raw_report = json.dumps(report, ensure_ascii=False, indent=2).encode("utf-8")
+    atomic_local_write(local, raw_report, ROOT)
     try:
         if health_upload_due(report):
             remote = health_report_upload(report)
@@ -434,7 +472,8 @@ def main():
     parser.add_argument("--retry", action="store_true", help="reprocess already-seen proposals")
     args = parser.parse_args()
     setup()
-    with LOCK.open("w") as lock:
+    lock_fd = os.open(LOCK, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(lock_fd, "r+") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
