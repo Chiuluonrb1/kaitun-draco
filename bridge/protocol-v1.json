@@ -1,0 +1,49 @@
+{
+  "protocol": "kaitun-draco-bridge",
+  "version": 1,
+  "repository": "Chiuluonrb1/kaitun-draco",
+  "default_branch": "main",
+  "bridge_branch": "bridge/house2-bootstrap",
+  "policy": {
+    "public_repository": true,
+    "secrets_allowed": false,
+    "automatic_live_overwrite": false,
+    "tests_must_run_in_staging": true,
+    "promotion_requires_user_approval": true
+  },
+  "proposal": {
+    "required_fields": [
+      "protocol",
+      "version",
+      "proposal_id",
+      "created_at_utc",
+      "source_branch",
+      "target_files",
+      "change_summary"
+    ],
+    "target_files_must_be_allowlisted": true
+  },
+  "test_report": {
+    "required_fields": [
+      "protocol",
+      "version",
+      "proposal_id",
+      "tested_at_utc",
+      "result",
+      "checks",
+      "notes"
+    ],
+    "result_values": [
+      "passed",
+      "failed",
+      "blocked"
+    ],
+    "must_exclude": [
+      "access_tokens",
+      "api_keys",
+      "passwords",
+      "private_user_data",
+      "full_environment_dump"
+    ]
+  }
+}
