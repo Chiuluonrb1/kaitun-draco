@@ -217,7 +217,7 @@ def main():
     try:
         py_compile.compile(str(RUNNER), cfile=str(installed_check), doraise=True)
     except py_compile.PyCompileError:
-        rollback = ROOT / "bridge.py.rollback-tmp"
+        rollback = ROOT / ("bridge.py.rollback-" + stamp)
         atomic_write(rollback, old)
         os.replace(rollback, RUNNER)
         raise UpdateError("Installed runner failed syntax check; previous version restored") from None
@@ -237,7 +237,7 @@ def main():
     try:
         remote = report_upload(update_id, report)
     except Exception:
-        rollback = ROOT / "bridge.py.rollback-tmp"
+        rollback = ROOT / ("bridge.py.rollback-" + stamp)
         atomic_write(rollback, old)
         os.replace(rollback, RUNNER)
         raise UpdateError("Update report could not be verified; previous runner restored") from None
