@@ -38,7 +38,7 @@ After reviewing and explicitly approving that exact update, apply it:
 
 `python ~/kaitun-draco-bridge/update_manager.py --apply <id>`
 
-The updater validates the fixed target, manifest, and SHA-256, compiles a staged copy, backs up the installed runner, replaces it atomically, checks the installed copy, and uploads/read-verifies a report. If the installed syntax check fails, it restores the previous runner.
+The updater validates the fixed target, manifest, and SHA-256; rejects unsafe symlink/non-directory paths; stages and syntax-checks a copy; creates a uniquely named backup; and replaces the installed runner atomically. It restores the previous runner if the installed syntax check or update-report read-back fails. Temporary and rollback paths are unique to avoid collisions.
 
 Applying is never automatic. A successful syntax check is not runtime validation. Restart the runner after applying. Backups remain local under `backups/bridge-updates/`.
 
