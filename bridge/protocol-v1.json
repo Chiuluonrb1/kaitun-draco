@@ -30,7 +30,7 @@
     ],
     "target_files_must_be_allowlisted": true,
     "proposal_id_pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
-    "max_file_bytes": 2097152,
+    "max_file_bytes": 900000,
     "payload_encoding": "UTF-8 text",
     "source_branch_must_match_proposal_id": true
   },
