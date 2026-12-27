@@ -69,6 +69,8 @@ def atomic_write(path, data, mode=0o600):
 def api(path, method="GET", payload=None):
     if not TOKEN.is_file() or TOKEN.is_symlink():
         raise UpdateError("Local token file missing or unsafe")
+    if TOKEN.stat().st_mode & 0o077:
+        raise UpdateError("Local token file permissions must be 600")
     token = TOKEN.read_text(encoding="utf-8").strip()
     if not token:
         raise UpdateError("Local token file is empty")
