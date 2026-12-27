@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Controlled, approval-gated updater for the local House 3 bridge runner."""
+import argparse
+import base64
+import hashlib
+import json
+import os
+import pathlib
+import py_compile
+import re
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+
+REPO = "Chiuluonrb1/kaitun-draco"
+BRANCH = "bridge/house2-bootstrap"
+API = "https://api.github.com"
+ROOT = pathlib.Path.home() / "kaitun-draco-bridge"
+TOKEN = ROOT / "config/github_token"
+RUNNER = ROOT / "bridge.py"
+ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+MAX_BYTES = 300_000
+
+class UpdateError(Exception):
+    pass
+
+def api(path, method="GET", payload=None):
+    if not TOKEN.is_file() or TOKEN.is_symlink():
+        raise UpdateError("Local token file missing or unsafe")
+    token = TOKEN.read_text(encoding="utf-8").strip()
+    if not token:
+        raise UpdateError("Local token file is empty")
+    headers = {
+        "Authorization": "Bearer " + token,
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "Kaitun-Draco-House3-Updater"
+    }
+    body = None
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(API + path, data=body, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as response:
+            raw = response.read()
+            return json.loads(raw.decode("utf-8")) if raw else {}
+    except urllib.error.HTTPError as exc:
+        raise UpdateError("GitHub API returned HTTP " + str(exc.code)) from None
+    except (urllib.error.URLError, TimeoutError):
+        raise UpdateError("GitHub connection failed or timed out") from None
+
+def content_path(path):
+    return "/repos/" + REPO + "/contents/" + urllib.parse.quote(path, safe="/") + "?" + urllib.parse.urlencode({"ref": BRANCH})
+
+def get_file(path, limit=MAX_BYTES):
+    data = api(content_path(path))
+    if data.get("type") != "file" or data.get("size", limit + 1) > limit:
+        raise UpdateError("Remote item is not an allowed-size file: " + path)
+    try:
+        raw = base64.b64decode(data.get("content", ""), validate=False)
+    except Exception:
+        raise UpdateError("Remote file has invalid Base64") from None
+    if not raw or len(raw) > limit:
+        raise UpdateError("Remote file is empty or oversized: " + path)
+    return raw
+
+def load_manifest(update_id):
+    if not ID_RE.fullmatch(update_id):
+        raise UpdateError("Invalid update ID")
+    raw = get_file("bridge/updates/inbox/" + update_id + "/update.json", 65536)
+    try:
+        manifest = json.loads(raw.decode("utf-8"))
+    except Exception:
+        raise UpdateError("Update manifest is not valid JSON") from None
+    expected = {
+        "protocol": "kaitun-draco-bridge-update",
+        "version": 1,
+        "update_id": update_id,
+        "target_path": "bridge.py",
+        "candidate_path": "bridge/updates/" + update_id + "/bridge.py"
+    }
+    if not isinstance(manifest, dict) or any(manifest.get(k) != v for k, v in expected.items()):
+        raise UpdateError("Manifest identity or target path mismatch")
+    digest = manifest.get("sha256")
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise UpdateError("Manifest SHA-256 is invalid")
+    summary = manifest.get("change_summary")
+    if not isinstance(summary, str) or not summary.strip() or len(summary) > 1000:
+        raise UpdateError("Manifest change summary is invalid")
+    return manifest
+
+def report_upload(update_id, report):
+    path = "bridge/updates/outbox/" + update_id + ".json"
+    encoded_path = urllib.parse.quote(path, safe="/")
+    sha = None
+    try:
+        old = api(content_path(path))
+        if old.get("type") == "file":
+            sha = old.get("sha")
+    except UpdateError as exc:
+        if "HTTP 404" not in str(exc):
+            raise
+    raw = json.dumps(report, indent=2, ensure_ascii=False).encode("utf-8")
+    payload = {
+        "message": "House 3 updater report " + update_id,
+        "branch": BRANCH,
+        "content": base64.b64encode(raw).decode("ascii")
+    }
+    if sha:
+        payload["sha"] = sha
+    api("/repos/" + REPO + "/contents/" + encoded_path, "PUT", payload)
+    check = get_file(path, 65536)
+    if json.loads(check.decode("utf-8")) != report:
+        raise UpdateError("Update report read-back verification failed")
+    return path
+
+def main():
+    parser = argparse.ArgumentParser(description="Approval-gated House 3 bridge updater")
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--check", action="store_true", help="check a named update without applying it")
+    group.add_argument("--apply", metavar="UPDATE_ID", help="apply exactly this update after explicit user approval")
+    parser.add_argument("--id", dest="check_id", help="update ID used with --check")
+    args = parser.parse_args()
+
+    if args.check and not args.check_id:
+        parser.error("--check requires --id UPDATE_ID")
+    update_id = args.apply if args.apply else args.check_id
+    manifest = load_manifest(update_id)
+    candidate = get_file(manifest["candidate_path"])
+    actual = hashlib.sha256(candidate).hexdigest()
+    if actual != manifest["sha256"]:
+        raise UpdateError("Candidate SHA-256 mismatch; local runner was not changed")
+
+    ROOT.mkdir(parents=True, exist_ok=True)
+    stage_dir = ROOT / "staging" / "updates" / update_id
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    if stage_dir.is_symlink():
+        raise UpdateError("Unsafe update staging directory")
+    staged = stage_dir / "bridge.py"
+    staged.write_bytes(candidate)
+    try:
+        py_compile.compile(str(staged), cfile=str(stage_dir / "bridge.pyc"), doraise=True)
+    except py_compile.PyCompileError:
+        raise UpdateError("Candidate Python syntax check failed; local runner was not changed") from None
+
+    if args.check:
+        print("UPDATE_CHECK_OK:", update_id)
+        print("SHA256:", actual)
+        print("TARGET: ~/kaitun-draco-bridge/bridge.py")
+        print("NOT_APPLIED: approval required; run --apply only after reviewing the update")
+        return 0
+
+    if not RUNNER.is_file() or RUNNER.is_symlink():
+        raise UpdateError("Installed runner missing or unsafe")
+    backups = ROOT / "backups" / "bridge-updates"
+    backups.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    backup = backups / ("bridge.py." + stamp + ".bak")
+    old = RUNNER.read_bytes()
+    backup.write_bytes(old)
+    temp = ROOT / "bridge.py.update-tmp"
+    temp.write_bytes(candidate)
+    os.chmod(temp, 0o700)
+    os.replace(temp, RUNNER)
+
+    try:
+        py_compile.compile(str(RUNNER), cfile=str(stage_dir / "installed-check.pyc"), doraise=True)
+    except py_compile.PyCompileError:
+        rollback = ROOT / "bridge.py.rollback-tmp"
+        rollback.write_bytes(old)
+        os.replace(rollback, RUNNER)
+        raise UpdateError("Installed runner failed syntax check; previous version restored") from None
+
+    report = {
+        "protocol": "kaitun-draco-bridge-update",
+        "version": 1,
+        "update_id": update_id,
+        "result": "applied",
+        "target": "bridge.py",
+        "sha256": actual,
+        "backup": str(backup),
+        "applied_at_utc": datetime.now(timezone.utc).isoformat(),
+        "syntax_check": "passed",
+        "live_game_scripts_modified": False
+    }
+    remote = report_upload(update_id, report)
+    print("UPDATE_APPLIED:", update_id)
+    print("BACKUP_CREATED:", backup)
+    print("REPORT_UPLOADED_VERIFIED:", remote)
+    print("RESTART_RUNNER_TO_USE_NEW_VERSION")
+    return 0
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except UpdateError as exc:
+        print("UPDATE_BLOCKED:", str(exc))
+        raise SystemExit(1)
