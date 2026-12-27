@@ -1,6 +1,6 @@
 # Termux endpoint
 
-The Termux connector is `~/kaitun-draco-bridge/bridge.py`.
+The versioned connector source is `bridge/termux/bridge.py` on this bridge branch. The installed Termux copy is `~/kaitun-draco-bridge/bridge.py`.
 
 ## Responsibilities
 
