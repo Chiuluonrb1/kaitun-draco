@@ -13,6 +13,7 @@ The versioned connector source is `bridge/termux/bridge.py` on this bridge branc
 7. Publish sanitized reports to `bridge/outbox/` and verify each upload by reading it back.
 8. Track processed proposal IDs locally to avoid repeated processing.
 9. Publish a local health report after every scan; upload a verified GitHub heartbeat at most every five minutes during healthy operation, and upload failures immediately.
+10. Include the Git blob SHA of the running `bridge.py` in each health report so the installed runner can be matched exactly to the versioned source.
 10. Default to one scan. Continuous polling requires an explicit `--watch` flag.
 
 ## Local safety
