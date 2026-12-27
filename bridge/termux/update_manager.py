@@ -36,7 +36,11 @@ def ensure_dirs(base, *parts):
         current = current / part
         if current.is_symlink():
             raise UpdateError("Unsafe symbolic-link directory")
-        current.mkdir(exist_ok=True)
+        if current.exists():
+            if not current.is_dir():
+                raise UpdateError("Unsafe non-directory path")
+        else:
+            current.mkdir()
         if not current.is_dir() or not current.resolve().is_relative_to(base.resolve()):
             raise UpdateError("Unsafe directory path")
     return current
@@ -197,14 +201,14 @@ def main():
     backup = backups / ("bridge.py." + stamp + ".bak")
     old = RUNNER.read_bytes()
     atomic_write(backup, old)
-    temp = ROOT / "bridge.py.update-tmp"
+    temp = ROOT / ("bridge.py.update-" + stamp)
     atomic_write(temp, candidate)
     os.chmod(temp, 0o700)
     os.replace(temp, RUNNER)
 
     installed_check = stage_dir / ("installed-" + actual[:12] + ".pyc")
     if installed_check.is_symlink():
-        rollback = ROOT / "bridge.py.rollback-tmp"
+        rollback = ROOT / ("bridge.py.rollback-" + stamp)
         atomic_write(rollback, old)
         os.replace(rollback, RUNNER)
         raise UpdateError("Unsafe installed syntax-check path; previous version restored")
