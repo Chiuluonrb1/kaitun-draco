@@ -7,6 +7,7 @@ import queue
 import re
 import os
 import threading
+import unicodedata
 import urllib.error
 import urllib.request
 from datetime import date, datetime
@@ -17,6 +18,7 @@ from typing import Any
 from prompt_toolkit import Application
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout import Layout
+from prompt_toolkit.data_structures import Point
 from prompt_toolkit.layout.containers import HSplit, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.styles import Style
@@ -94,7 +96,7 @@ def load_history() -> None:
 
 def add_message(sender: str, content: str) -> None:
     sender = str(sender).strip().upper()
-    content = str(content)
+    content = unicodedata.normalize("NFC", str(content))
     if not content.strip():
         return
 
@@ -118,7 +120,6 @@ def display_name(sender: str) -> str:
         "YOU": "Đại ca có việc cần nhờ",
         "GPT": "ChatGPT",
         "GEMINI": "Gemini",
-        "SYSTEM": "HỆ THỐNG",
     }
     return names.get(sender, sender)
 
@@ -132,22 +133,33 @@ def format_timestamp(value: Any) -> str:
 
 
 def render_messages():
+    """Render three participant identities; system records are neutral notices."""
     result = []
     with messages_lock:
         snapshot = list(messages[-250:])
     for item in snapshot:
-        sender = item.get("sender", "SYSTEM")
-        content = item.get("content", "")
+        sender = str(item.get("sender", "SYSTEM")).strip().upper()
+        content = unicodedata.normalize("NFC", str(item.get("content", "")))
         timestamp = format_timestamp(item.get("created_at"))
         result.append(("", f"[{timestamp}] "))
+        if sender not in ("YOU", "GPT", "GEMINI"):
+            result.append(("class:system", f"• {content}\n"))
+            continue
         style_name = {
             "YOU": "class:you",
             "GPT": "class:gpt",
             "GEMINI": "class:gemini",
-        }.get(sender, "class:system")
+        }[sender]
         result.append((style_name, display_name(sender)))
         result.append(("", f": {content}\n"))
     return result
+
+
+def message_cursor_position() -> Point:
+    """Keep the message viewport anchored at the newest logical line."""
+    plain_text = "".join(fragment[1] for fragment in render_messages())
+    last_line = plain_text.rsplit("\n", 1)[-1]
+    return Point(x=len(last_line), y=plain_text.count("\n"))
 
 
 def _budget_summary() -> str:
@@ -476,8 +488,11 @@ def save_text_file(arguments: str) -> str:
         if sender not in allowed:
             continue
         timestamp = format_timestamp(item.get("created_at"))
-        lines.append(f"[{timestamp}] {display_name(sender)}:")
-        lines.append(str(item.get("content", "")))
+        if sender == "SYSTEM":
+            lines.append(f"[{timestamp}] •")
+        else:
+            lines.append(f"[{timestamp}] {display_name(sender)}:")
+        lines.append(unicodedata.normalize("NFC", str(item.get("content", ""))))
         lines.append("")
 
     if not lines:
@@ -574,7 +589,7 @@ def handle_command(command: str) -> bool:
 def send_message() -> None:
     if chat_box is None:
         return
-    value = chat_box.text.strip()
+    value = unicodedata.normalize("NFC", chat_box.text.strip())
     if not value:
         return
 
@@ -606,8 +621,13 @@ def build_app() -> Application:
         wrap_lines=True,
     )
     message_view = Window(
-        content=FormattedTextControl(render_messages),
+        content=FormattedTextControl(
+            render_messages,
+            get_cursor_position=message_cursor_position,
+            show_cursor=False,
+        ),
         wrap_lines=True,
+        always_hide_cursor=True,
     )
     style = Style.from_dict({
         "you": "bold #00ffff",
