@@ -34,6 +34,7 @@ SECRET_PATTERNS = (
     re.compile(r"sk-[A-Za-z0-9_-]{20,}"),
     re.compile(r"AIza[0-9A-Za-z_-]{30,}"),
     re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"),
+    re.compile(r"github_pat_[A-Za-z0-9_]{20,}"),
 )
 
 def read_token() -> str:
@@ -84,6 +85,45 @@ def verify_connection() -> str:
     if not isinstance(head, str) or len(head) != 40:
         raise RuntimeError("Khong doc duoc dau nhanh muc tieu.")
     return head
+
+def list_allowed_files() -> list[str]:
+    """List allowlisted project source files on the fixed branch."""
+    head = verify_connection()
+    tree = _api("GET", _repo_path("git/trees/" + head + "?recursive=1"))
+    prefix = PROJECT_PREFIX
+    return sorted(
+        entry["path"][len(prefix):]
+        for entry in tree.get("tree", [])
+        if isinstance(entry.get("path"), str)
+        and entry["path"].startswith(prefix)
+        and entry["path"][len(prefix):] in ALLOWED_FILES
+        and entry.get("type") == "blob"
+    )
+
+
+def read_allowed_file(path: str, max_chars: int = 24000) -> str:
+    """Read one allowlisted source file; reject all other paths before network."""
+    if not isinstance(path, str) or path not in ALLOWED_FILES:
+        raise ValueError("Tu choi doc file ngoai danh sach cho phep.")
+    if isinstance(max_chars, bool) or not isinstance(max_chars, int):
+        raise ValueError("Gioi han doc file khong hop le.")
+    max_chars = max(1000, min(max_chars, 24000))
+    verify_connection()
+    encoded_path = urllib.parse.quote(PROJECT_PREFIX + path, safe="/")
+    data = _api(
+        "GET",
+        _repo_path("contents/" + encoded_path + "?ref=" + urllib.parse.quote(BRANCH, safe="")),
+    )
+    if data.get("type") != "file" or data.get("encoding") != "base64":
+        raise RuntimeError("GitHub khong tra ve tep van ban hop le.")
+    try:
+        content = base64.b64decode(data.get("content", "")).decode("utf-8")
+    except (ValueError, UnicodeError) as exc:
+        raise RuntimeError("Khong doc duoc tep UTF-8.") from exc
+    if len(content) > max_chars:
+        return content[:max_chars] + "\n\n[Da cat bot; hay doc pham vi nho hon.]"
+    return content
+
 
 def validate_patch(files: Mapping[str, str]) -> dict[str, bytes]:
     if not isinstance(files, Mapping) or not files:

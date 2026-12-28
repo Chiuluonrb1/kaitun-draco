@@ -474,6 +474,28 @@ class GitHubBridgeSafetyTests(unittest.TestCase):
         with self.assertRaises(SyntaxError):
             github_bridge.validate_patch({"room.py": "def broken(:\n"})
 
+    def test_bridge_rejects_fine_grained_token_in_patch(self):
+        import github_bridge
+        with self.assertRaisesRegex(ValueError, "secret"):
+            github_bridge.validate_patch({
+                "room.py": "TOKEN = 'github_pat_" + ("A" * 40) + "'\\n"
+            })
+
+    def test_bridge_reader_rejects_unlisted_paths_before_network(self):
+        import github_bridge
+        with self.assertRaisesRegex(ValueError, "ngoai danh sach"):
+            github_bridge.read_allowed_file("../main/README.md")
+
+    def test_github_tool_dispatch_rejects_unknown_tool(self):
+        import room
+        with self.assertRaisesRegex(ValueError, "khong duoc phep"):
+            room._execute_github_tool("github_delete_repository", {})
+
+    def test_github_tool_dispatch_requires_exact_arguments(self):
+        import room
+        with self.assertRaisesRegex(ValueError, "Tham so"):
+            room._execute_github_tool("github_read_file", {"path": "room.py", "ref": "main"})
+
     def test_candidate_checks_overlay_candidate_source_and_tests(self):
         import github_bridge
 

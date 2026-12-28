@@ -44,7 +44,13 @@ SYSTEM_PROMPT = (
     "Bạn là thành viên của Nhóm 2 thằng tay sai. "
     "Đại ca là người dùng. Trả lời bằng tiếng Việt tự nhiên, hữu ích, "
     "đi thẳng vào vấn đề. Bạn đang trò chuyện nhóm với một AI khác; "
-    "có thể phản biện lịch sự và bổ sung ý kiến. Không giả vờ là AI còn lại."
+    "có thể phản biện lịch sự và bổ sung ý kiến. Không giả vờ là AI còn lại. "
+    "Bạn có công cụ GitHub để liệt kê và đọc các file mã nguồn được cho phép, "
+    "và gửi patch để kiểm tra rồi commit lên nhánh bridge/kaitun-draco-room. "
+    "Khi Đại ca yêu cầu rà soát/sửa repository, hãy đọc file trước, không đoán nội dung. "
+    "Chỉ commit patch hoàn chỉnh sau khi tự kiểm tra; bridge sẽ quét secret, compile "
+    "và chạy toàn bộ test trên đúng patch trước khi ghi commit. Không đọc khóa, dữ liệu "
+    "cá nhân, database, log, export hoặc tìm cách sửa nhánh main."
 )
 
 messages: list[dict[str, Any]] = []
@@ -419,7 +425,178 @@ def _extract_gemini(data: dict[str, Any]):
     return text, input_tokens, billed_output_tokens
 
 
+GITHUB_FUNCTIONS = [
+    {"name": "github_list_files",
+     "description": "Liệt kê các file mã nguồn được phép trong repository Kaitun Draco trên nhánh bridge/kaitun-draco-room.",
+     "parameters": {"type": "object", "properties": {}, "required": [], "additionalProperties": False}},
+    {"name": "github_read_file",
+     "description": "Đọc một file nguồn trong danh sách cho phép. Ví dụ room.py hoặc tests/test_budget_and_ai.py.",
+     "parameters": {"type": "object", "properties": {"path": {"type": "string"}},
+                    "required": ["path"], "additionalProperties": False}},
+    {"name": "github_commit_patch",
+     "description": "Gửi patch. Chỉ commit lên bridge/kaitun-draco-room sau allowlist, quét secret, compile và toàn bộ unittest trên đúng patch. Không thể sửa main.",
+     "parameters": {"type": "object",
+                    "properties": {"message": {"type": "string"},
+                                   "files": {"type": "object", "additionalProperties": {"type": "string"}}},
+                    "required": ["message", "files"], "additionalProperties": False}},
+]
+MAX_GITHUB_TOOL_ROUNDS = 5
+MAX_GITHUB_TOOL_CALLS = 8
+
+
+def _openai_tool_config():
+    return [{"type": "function", "name": item["name"],
+             "description": item["description"], "parameters": item["parameters"],
+             "strict": True} for item in GITHUB_FUNCTIONS]
+
+
+def _gemini_tool_config():
+    return [{"functionDeclarations": [
+        {"name": item["name"], "description": item["description"],
+         "parameters": item["parameters"]} for item in GITHUB_FUNCTIONS
+    ]}]
+
+
+def _execute_github_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(arguments, dict):
+        raise ValueError("Tham so cong cu phai la object.")
+    import github_bridge
+    if name == "github_list_files":
+        if arguments:
+            raise ValueError("Cong cu liet ke khong nhan tham so.")
+        return {"branch": github_bridge.BRANCH, "files": github_bridge.list_allowed_files()}
+    if name == "github_read_file":
+        if set(arguments) != {"path"}:
+            raise ValueError("Tham so doc file khong hop le.")
+        return {"path": arguments["path"], "content": github_bridge.read_allowed_file(arguments["path"])}
+    if name == "github_commit_patch":
+        if set(arguments) != {"message", "files"}:
+            raise ValueError("Tham so patch khong hop le.")
+        sha = github_bridge.commit_files(arguments["files"], arguments["message"])
+        return {"committed": True, "branch": github_bridge.BRANCH, "commit": sha}
+    raise ValueError("Cong cu GitHub khong duoc phep.")
+
+
+def _provider_usage(provider: str, data: dict[str, Any]) -> tuple[int, int]:
+    usage = data.get("usage") or {} if provider == "openai" else data.get("usageMetadata") or {}
+    if provider == "openai":
+        input_tokens, output_tokens = usage.get("input_tokens"), usage.get("output_tokens")
+    else:
+        input_tokens = usage.get("promptTokenCount")
+        output_tokens = usage.get("candidatesTokenCount")
+        thoughts = usage.get("thoughtsTokenCount", 0)
+        total = usage.get("totalTokenCount")
+        if output_tokens is None and total is not None:
+            output_tokens = max(0, int(total) - int(input_tokens or 0))
+        else:
+            output_tokens = int(output_tokens or 0) + int(thoughts or 0)
+    if not isinstance(input_tokens, int) or not isinstance(output_tokens, int):
+        raise RuntimeError("Phản hồi AI thiếu số token tính phí.")
+    return input_tokens, output_tokens
+
+
+def _tool_output(value: dict[str, Any]) -> str:
+    result = json.dumps(value, ensure_ascii=False)
+    if len(result) > 30000:
+        raise RuntimeError("Ket qua cong cu vuot gioi han 30 KB.")
+    return result
+
+
+def _run_provider_with_tools(provider: str, key: str, model: str) -> tuple[str, float]:
+    history = _conversation(provider)
+    total_cost = 0.0
+    calls_used = 0
+    for _ in range(MAX_GITHUB_TOOL_ROUNDS):
+        if provider == "openai":
+            payload = {"model": model, "input": history, "max_output_tokens": MAX_OUTPUT_TOKENS,
+                       "tools": _openai_tool_config(), "tool_choice": "auto"}
+            url = "https://api.openai.com/v1/responses"
+            headers = {"Authorization": "Bearer " + key, "Content-Type": "application/json"}
+        else:
+            payload = {"systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+                       "contents": history,
+                       "generationConfig": {"maxOutputTokens": MAX_OUTPUT_TOKENS},
+                       "tools": _gemini_tool_config()}
+            url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent"
+            headers = {"x-goog-api-key": key, "Content-Type": "application/json"}
+
+        request_bytes = len(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+        reservation = budget.reserve_call(provider, model, request_bytes + 256, MAX_OUTPUT_TOKENS)
+        budget.mark_submitted(reservation)
+        try:
+            data, _ = _post_json(url, headers, payload)
+            in_tokens, out_tokens = _provider_usage(provider, data)
+            total_cost += budget.settle_call(reservation, in_tokens, out_tokens)
+        except ProviderHTTPError as exc:
+            if exc.status in (400, 401, 403, 404, 413, 422, 429):
+                try:
+                    budget.release_rejected_call(reservation, exc.status)
+                except Exception:
+                    try: budget.mark_unknown(reservation)
+                    except Exception: pass
+            else:
+                try: budget.mark_unknown(reservation)
+                except Exception: pass
+            raise RuntimeError(f"{provider.upper()} bị từ chối yêu cầu: {exc}") from exc
+        except Exception as exc:
+            try: budget.mark_unknown(reservation)
+            except Exception: pass
+            raise RuntimeError(str(exc)) from exc
+
+        if provider == "openai":
+            output = data.get("output") or []
+            calls = [item for item in output if isinstance(item, dict) and item.get("type") == "function_call"]
+            if not calls:
+                answer = str(data.get("output_text", "")).strip()
+                if not answer:
+                    answer = "\n".join(
+                        str(part.get("text", "")) for item in output if isinstance(item, dict)
+                        for part in item.get("content", [])
+                        if isinstance(part, dict) and part.get("type") == "output_text"
+                    ).strip()
+                if not answer: raise RuntimeError("ChatGPT không trả về nội dung văn bản.")
+                return answer, total_cost
+            history.extend(calls)
+            for call in calls:
+                calls_used += 1
+                if calls_used > MAX_GITHUB_TOOL_CALLS:
+                    raise RuntimeError("AI vượt giới hạn số lần gọi công cụ GitHub.")
+                try:
+                    args = json.loads(call.get("arguments", "{}"))
+                    result = _execute_github_tool(call.get("name", ""), args)
+                except Exception as exc:
+                    result = {"error": str(exc)[:1000]}
+                history.append({"type": "function_call_output",
+                                "call_id": call.get("call_id", ""),
+                                "output": _tool_output(result)})
+        else:
+            candidates = data.get("candidates") or []
+            content = candidates[0].get("content", {}) if candidates else {}
+            parts = content.get("parts", []) if isinstance(content, dict) else []
+            calls = [part["functionCall"] for part in parts
+                     if isinstance(part, dict) and isinstance(part.get("functionCall"), dict)]
+            if not calls:
+                answer = "\n".join(str(part.get("text", "")) for part in parts
+                                    if isinstance(part, dict) and part.get("text")).strip()
+                if not answer: raise RuntimeError("Gemini không trả về nội dung văn bản.")
+                return answer, total_cost
+            history.append(content)
+            responses = []
+            for call in calls:
+                calls_used += 1
+                if calls_used > MAX_GITHUB_TOOL_CALLS:
+                    raise RuntimeError("AI vượt giới hạn số lần gọi công cụ GitHub.")
+                try:
+                    result = _execute_github_tool(call.get("name", ""), call.get("args", {}))
+                except Exception as exc:
+                    result = {"error": str(exc)[:1000]}
+                responses.append({"functionResponse": {"name": call.get("name", ""), "response": result}})
+            history.append({"role": "user", "parts": responses})
+    raise RuntimeError("AI đã chạm giới hạn vòng gọi công cụ; chưa có câu trả lời cuối.")
+
+
 def ask_provider(provider: str) -> tuple[str, float]:
+    """Call the selected AI with budgeted, allowlisted GitHub tools."""
     keys = secrets_store.load_keys()
     key = keys.get(provider, "")
     if not key:
@@ -427,71 +604,13 @@ def ask_provider(provider: str) -> tuple[str, float]:
             "Chưa cấu hình khóa " + provider.upper()
             + ". Thoát phòng rồi chạy: python setup_keys.py"
         )
-
     if provider == "openai":
         model = OPENAI_MODEL
-        history = _conversation("openai")
-        estimate_payload = {
-            "model": model,
-            "input": history,
-            "max_output_tokens": MAX_OUTPUT_TOKENS,
-        }
     elif provider == "gemini":
         model = GEMINI_MODEL
-        history = _conversation("gemini")
-        estimate_payload = {
-            "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
-            "contents": history,
-            "generationConfig": {"maxOutputTokens": MAX_OUTPUT_TOKENS},
-        }
     else:
         raise ValueError("Nhà cung cấp AI không được hỗ trợ.")
-
-    # UTF-8 bytes provide a conservative input-token upper bound for text,
-    # with extra allowance for provider framing. Never clamp this estimate:
-    # budget._tokens() rejects oversized requests rather than under-reserving.
-    request_bytes = len(json.dumps(
-        estimate_payload, ensure_ascii=False
-    ).encode("utf-8"))
-    estimate = request_bytes + 256
-    reservation_id = budget.reserve_call(
-        provider, model, estimate, MAX_OUTPUT_TOKENS
-    )
-    budget.mark_submitted(reservation_id)
-
-    try:
-        if provider == "openai":
-            data, request_bytes = _openai_response(key, history)
-            text, input_tokens, output_tokens = _extract_openai(data)
-        else:
-            data, request_bytes = _gemini_response(key, history)
-            text, input_tokens, output_tokens = _extract_gemini(data)
-
-        cost = budget.settle_call(
-            reservation_id, input_tokens, output_tokens
-        )
-        return text, cost
-    except ProviderHTTPError as exc:
-        if exc.status in (400, 401, 403, 404, 413, 422, 429):
-            try:
-                budget.release_rejected_call(reservation_id, exc.status)
-            except Exception:
-                try:
-                    budget.mark_unknown(reservation_id)
-                except Exception:
-                    pass
-        else:
-            try:
-                budget.mark_unknown(reservation_id)
-            except Exception:
-                pass
-        raise RuntimeError(f"{provider.upper()} bị từ chối yêu cầu: {exc}") from exc
-    except Exception as exc:
-        try:
-            budget.mark_unknown(reservation_id)
-        except Exception:
-            pass
-        raise RuntimeError(str(exc)) from exc
+    return _run_provider_with_tools(provider, key, model)
 
 
 
