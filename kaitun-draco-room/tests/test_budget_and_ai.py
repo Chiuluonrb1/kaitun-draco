@@ -388,5 +388,35 @@ class VietnameseUnicodeAndChatDisplayTests(unittest.TestCase):
                 self.assertNotIn("�", saved)
 
 
+    def test_ai_answers_capitalize_first_unicode_letter(self):
+        import room
+        self.assertEqual(room.capitalize_first_letter("xin chào đại ca"), "Xin chào đại ca")
+        self.assertEqual(room.capitalize_first_letter("đặng thị ánh"), "Đặng thị ánh")
+        self.assertEqual(room.capitalize_first_letter("  tiếng Việt"), "  Tiếng Việt")
+        self.assertEqual(room.capitalize_first_letter("123 tiếng Việt"), "123 Tiếng Việt")
+
+    def test_ai_responses_render_in_separate_wrapped_boxes_with_spacing(self):
+        import room
+        old_messages = room.messages
+        try:
+            room.messages = [
+                {"sender": "YOU", "content": "đại ca gửi tiếng Việt: á à ả ã ạ; ă â ê ô ơ ư.", "created_at": "2026-12-28T12:00:00+07:00"},
+                {"sender": "GPT", "content": "xin chào đại ca, đây là câu trả lời có dấu tiếng Việt.", "created_at": "2026-12-28T12:00:01+07:00"},
+                {"sender": "GEMINI", "content": "đồng ý, đây là câu trả lời riêng của Gemini.", "created_at": "2026-12-28T12:00:02+07:00"},
+            ]
+            rendered = "".join(text for _, text in room.render_messages())
+            self.assertIn("Đại ca có việc cần nhờ", rendered)
+            self.assertIn("ChatGPT", rendered)
+            self.assertIn("Gemini", rendered)
+            self.assertIn("┌", rendered)
+            self.assertIn("└", rendered)
+            self.assertIn("Xin chào đại ca", rendered)
+            self.assertIn("Đồng ý, đây là câu trả lời riêng", rendered)
+            self.assertIn("ă â ê ô ơ ư", rendered)
+            self.assertIn("\n\n\n", rendered)
+        finally:
+            room.messages = old_messages
+
+
 if __name__ == "__main__":
     unittest.main()
