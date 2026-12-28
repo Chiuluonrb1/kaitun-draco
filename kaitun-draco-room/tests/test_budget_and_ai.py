@@ -889,3 +889,39 @@ class OfflineInstallerTests(unittest.TestCase):
         self.assertIn("Qwen3-0.6B-Q4_K_M.gguf", text)
         self.assertIn("llama-server", text)
         self.assertIn("https://huggingface.co/tensorblock/", text)
+
+
+    def test_ensure_local_server_starts_llama_cpp_when_not_running(self):
+        import offline_ai
+        from unittest.mock import patch
+        import os
+
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            server = home / "llama-server"
+            model = home / "model.gguf"
+            server.write_text("binary-placeholder", encoding="utf-8")
+            model.write_bytes(b"model-placeholder")
+            log_dir = home / ".local" / "state" / "kaitun-draco-room"
+
+            with patch.object(offline_ai.Path, "home", return_value=home), \
+                 patch.dict("os.environ", {
+                     "KDR_LLAMA_SERVER_BIN": str(server),
+                     "KDR_LOCAL_MODEL_PATH": str(model),
+                     "KDR_LOCAL_STARTUP_TIMEOUT": "10",
+                 }), \
+                 patch.object(offline_ai, "_is_server_healthy",
+                              side_effect=[False, False, True]), \
+                 patch.object(offline_ai.subprocess, "Popen") as popen, \
+                 patch.object(offline_ai.time, "sleep"):
+                offline_ai._ensure_local_server(
+                    "http://127.0.0.1:8080/v1/chat/completions",
+                    "test-local-model",
+                    60,
+                )
+
+            args = popen.call_args.args[0]
+            self.assertIn("--alias", args)
+            self.assertIn("test-local-model", args)
+            self.assertIn(str(model), args)
+            self.assertTrue((log_dir / "llama-server.log").is_file())

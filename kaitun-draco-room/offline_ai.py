@@ -14,6 +14,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 from typing import Any
 
 import storage
@@ -64,7 +65,19 @@ def _configuration() -> tuple[str, str, int]:
 def status_summary() -> str:
     try:
         endpoint, model, timeout = _configuration()
-        return f"Model={model}; endpoint={endpoint}; timeout={timeout}s."
+        server_bin = Path(
+            os.environ.get("KDR_LLAMA_SERVER_BIN", str(DEFAULT_SERVER_BIN))
+        ).expanduser()
+        model_path = Path(
+            os.environ.get("KDR_LOCAL_MODEL_PATH", str(DEFAULT_MODEL_PATH))
+        ).expanduser()
+        installed = server_bin.is_file() and model_path.is_file()
+        running = _is_server_healthy(endpoint)
+        return (
+            f"Model={model}; cài đặt={'có' if installed else 'chưa có'}; "
+            f"máy chủ={'đang chạy' if running else 'chưa chạy'}; "
+            f"endpoint={endpoint}; timeout={timeout}s."
+        )
     except Exception as exc:
         return f"Cấu hình chưa hợp lệ: {exc}"
 
@@ -82,7 +95,7 @@ def _is_server_healthy(endpoint: str) -> bool:
         return False
 
 
-def _ensure_local_server(endpoint: str, timeout: int) -> None:
+def _ensure_local_server(endpoint: str, model: str, timeout: int) -> None:
     """Start the local llama.cpp server on demand, never on a non-loopback host."""
     if _is_server_healthy(endpoint):
         return
@@ -130,7 +143,7 @@ def _ensure_local_server(endpoint: str, timeout: int) -> None:
         log_path = log_dir / "llama-server.log"
         command = [
             str(server_bin), "-m", str(model_path),
-            "--alias", DEFAULT_MODEL,
+            "--alias", model,
             "--host", host, "--port", str(port),
             "-c", str(context), "-t", str(threads),
         ]
@@ -203,7 +216,7 @@ def ask(provider: str) -> tuple[str, float]:
     if provider not in ("openai", "gemini"):
         raise ValueError("Vai AI cục bộ không được hỗ trợ.")
     endpoint, model, timeout = _configuration()
-    _ensure_local_server(endpoint, timeout)
+    _ensure_local_server(endpoint, model, timeout)
     persona = (
         "ChatGPT" if provider == "openai" else "Gemini"
     )
@@ -236,8 +249,8 @@ def ask(provider: str) -> tuple[str, float]:
         raise RuntimeError(f"Máy chủ AI cục bộ trả HTTP {exc.code}: {detail[:240]}") from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise RuntimeError(
-            "Chưa kết nối được llama-server ở 127.0.0.1:8080. "
-            "Cần cài model GGUF và khởi động llama-server trước."
+            "Không gọi được máy chủ AI cục bộ sau khi đã khởi động. "
+            "Kiểm tra nhật ký ~/.local/state/kaitun-draco-room/llama-server.log."
         ) from exc
     if len(raw) > MAX_RESPONSE_BYTES:
         raise RuntimeError("Phản hồi AI cục bộ vượt giới hạn 2 MB.")
