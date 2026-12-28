@@ -637,7 +637,8 @@ def settle_call(reservation_id, input_tokens, output_tokens):
             WHERE reservation_id = ?
         """, (reservation_id,))
 
-    # Nếu vượt dự trù, vẫn ghi nhận chi phí thật.
+    # Ghi nhận chi phí thực tế dù vượt dự trù; reserve_call() sẽ chặn
+    # các lượt tiếp theo nếu tổng chi phí + khoản đang giữ đã vượt hạn mức.
     return float(cost)
 
 
