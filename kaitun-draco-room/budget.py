@@ -182,6 +182,19 @@ def initialize():
             )
         """)
 
+        # Phiếu còn ở trạng thái submitted sau khi ứng dụng khởi động lại
+        # phải được giữ tiền và đánh dấu unknown, không tự giải phóng.
+        conn.execute("""
+            UPDATE api_reservations
+            SET state = 'unknown'
+            WHERE state = 'submitted'
+        """)
+        conn.execute("""
+            UPDATE api_call_ledger
+            SET state = 'unknown', updated_at = ?
+            WHERE state = 'submitted'
+        """, (_now(),))
+
         # Lưu trạng thái ban đầu cho các phiếu cũ.
         rows = conn.execute("""
             SELECT * FROM api_reservations
