@@ -400,7 +400,7 @@ class VietnameseUnicodeAndChatDisplayTests(unittest.TestCase):
         self.assertEqual(notices[0][0], "SYSTEM")
         self.assertIn("Text Input View", notices[0][1])
         self.assertIn("Telex", notices[0][1])
-        self.assertIn("không cần đổi ee thành ê", notices[0][1])
+        self.assertIn("Không cần đổi ee thành ê", notices[0][1])
 
     def test_ai_answers_capitalize_first_unicode_letter(self):
         import room
