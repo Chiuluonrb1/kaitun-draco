@@ -316,11 +316,25 @@ def _extract_gemini(data: dict[str, Any]):
     input_tokens = usage.get("promptTokenCount")
     output_tokens = usage.get("candidatesTokenCount")
     thinking_tokens = usage.get("thoughtsTokenCount", 0)
-    if output_tokens is None and usage.get("totalTokenCount") is not None:
-        output_tokens = max(0, int(usage["totalTokenCount"]) - int(input_tokens or 0))
-    if not text or not isinstance(input_tokens, int) or not isinstance(output_tokens, int):
+    total_tokens = usage.get("totalTokenCount")
+    if output_tokens is None and total_tokens is not None:
+        # totalTokenCount already includes candidate and thinking tokens.
+        # Do not add thoughtsTokenCount a second time in this fallback path.
+        output_tokens = max(
+            0, int(total_tokens) - int(input_tokens or 0)
+        )
+        billed_output_tokens = output_tokens
+    else:
+        billed_output_tokens = (
+            int(output_tokens or 0) + int(thinking_tokens or 0)
+        )
+    if (
+        not text
+        or not isinstance(input_tokens, int)
+        or not isinstance(output_tokens, int)
+    ):
         raise RuntimeError("Phản hồi Gemini thiếu nội dung hoặc số token tính phí.")
-    return text, input_tokens, output_tokens + int(thinking_tokens or 0)
+    return text, input_tokens, billed_output_tokens
 
 
 def ask_provider(provider: str) -> tuple[str, float]:
