@@ -86,6 +86,13 @@ def read_clipboard_token() -> str:
     except (OSError, subprocess.SubprocessError) as exc:
         raise RuntimeError("Khong doc duoc clipboard. Can cai Termux:API.") from exc
     token = result.stdout.strip()
+    try:
+        subprocess.run(
+            ["termux-clipboard-set", ""], check=False,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
     if not token:
         raise RuntimeError("Clipboard dang trong; hay copy token truoc.")
     return token

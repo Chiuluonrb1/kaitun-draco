@@ -1,27 +1,31 @@
+from __future__ import annotations
+
 import subprocess
+import sys
 import unittest
+from pathlib import Path
 from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 
 import setup_github
 
 
 class ClipboardTokenInputTests(unittest.TestCase):
-    def test_clipboard_mode_reads_token_without_echoing_it(self):
+    def test_clipboard_mode_reads_token_and_clears_clipboard(self):
         token = "github_pat_" + ("A" * 40)
-        with (
-            patch.object(setup_github.subprocess, "run", return_value=subprocess.CompletedProcess(
-                ["termux-clipboard-get"], 0, stdout=token, stderr=""
-            )) as run,
-            patch.object(setup_github, "validate_token", return_value=token) as validate,
-            patch.object(setup_github, "save_token") as save,
-        ):
+        calls = [
+            subprocess.CompletedProcess(["termux-clipboard-get"], 0, stdout=token, stderr=""),
+            subprocess.CompletedProcess(["termux-clipboard-set", ""], 0, stdout="", stderr=""),
+        ]
+        with patch.object(setup_github.subprocess, "run", side_effect=calls) as run:
             result = setup_github.read_clipboard_token()
         self.assertEqual(result, token)
-        run.assert_called_once()
-        validate.assert_not_called()
-        save.assert_not_called()
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_args_list[1].args[0], ["termux-clipboard-set", ""])
 
-    def test_clipboard_mode_fails_with_safe_message_when_api_missing(self):
+    def test_clipboard_mode_fails_safely_when_api_missing(self):
         with patch.object(setup_github.subprocess, "run", side_effect=FileNotFoundError):
             with self.assertRaisesRegex(RuntimeError, "Termux:API"):
                 setup_github.read_clipboard_token()
