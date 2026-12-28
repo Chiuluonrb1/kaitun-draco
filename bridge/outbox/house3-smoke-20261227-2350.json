@@ -2,11 +2,12 @@
   "protocol": "kaitun-draco-bridge",
   "version": 1,
   "proposal_id": "house3-smoke-20261227-2350",
-  "tested_at_utc": "2026-12-28T01:13:24.025995+00:00",
+  "tested_at_utc": "2026-12-28T01:39:48.634293+00:00",
   "result": "passed",
   "checks": [
     "manifest_valid",
     "source_branch_valid",
+    "source_commit_pinned",
     "target_paths_allowlisted",
     "files_staged",
     "candidate_code_not_executed",
@@ -19,6 +20,7 @@
   ],
   "source_branch": "bridge/proposals/house3-smoke-20261227-2350",
   "source_commit": "0f99f41dcc90558f8c7bec11a7cb7a763b761de1",
+  "manifest_blob_sha": "bdf79e71235b8900bd114178692337786b928627",
   "files": [
     {
       "path": "chiuluonrb.kaitun-draco.lua",
