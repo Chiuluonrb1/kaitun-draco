@@ -43,6 +43,7 @@ SYSTEM_PROMPT = (
 messages: list[dict[str, Any]] = []
 messages_lock = threading.RLock()
 task_queue: queue.Queue[str | None] = queue.Queue()
+stop_event = threading.Event()
 app: Application | None = None
 chat_box: TextArea | None = None
 worker_thread: threading.Thread | None = None
@@ -372,7 +373,13 @@ def ask_provider(provider: str) -> tuple[str, float]:
         return text, cost
     except ProviderHTTPError as exc:
         if exc.status in (400, 401, 403, 404, 413, 422, 429):
-            budget.release_rejected_call(reservation_id, exc.status)
+            try:
+                budget.release_rejected_call(reservation_id, exc.status)
+            except Exception:
+                try:
+                    budget.mark_unknown(reservation_id)
+                except Exception:
+                    pass
         else:
             try:
                 budget.mark_unknown(reservation_id)
@@ -394,6 +401,8 @@ def _ai_worker() -> None:
             if prompt is None:
                 return
             for provider, sender in (("openai", "GPT"), ("gemini", "GEMINI")):
+                if stop_event.is_set():
+                    break
                 try:
                     answer, cost = ask_provider(provider)
                     add_message(
@@ -550,6 +559,13 @@ def main() -> int:
     except (KeyboardInterrupt, EOFError):
         pass
     finally:
+        stop_event.set()
+        while True:
+            try:
+                task_queue.get_nowait()
+                task_queue.task_done()
+            except queue.Empty:
+                break
         task_queue.put(None)
     print("\nĐã thoát Nhóm 2 thằng tay sai.")
     return 0
