@@ -1,0 +1,34 @@
+name: House 3 bridge checks
+
+on:
+  push:
+    branches:
+      - bridge/house2-bootstrap
+    paths:
+      - "bridge/termux/**"
+      - "bridge/updates/**"
+      - ".github/workflows/house3-bridge-checks.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out bridge branch
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile House 3 Python sources
+        run: |
+          python -m py_compile bridge/termux/bridge.py
+          python -m py_compile bridge/termux/update_manager.py
+          python -m py_compile bridge/termux/test_bridge.py
+          python -m py_compile bridge/updates/house3-hardening-20261228-a1/bridge.py
+      - name: Run offline regression tests
+        run: python -m unittest discover -s bridge/termux -p "test_*.py" -v
