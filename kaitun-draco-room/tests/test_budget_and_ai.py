@@ -388,6 +388,20 @@ class VietnameseUnicodeAndChatDisplayTests(unittest.TestCase):
                 self.assertNotIn("�", saved)
 
 
+    def test_input_command_explains_native_termux_text_input_view(self):
+        import room
+        from unittest.mock import patch
+
+        notices = []
+        with patch.object(room, "add_message", side_effect=lambda sender, content: notices.append((sender, content))):
+            self.assertTrue(room.handle_command("/input"))
+
+        self.assertEqual(len(notices), 1)
+        self.assertEqual(notices[0][0], "SYSTEM")
+        self.assertIn("Text Input View", notices[0][1])
+        self.assertIn("Telex", notices[0][1])
+        self.assertIn("không cần đổi ee thành ê", notices[0][1])
+
     def test_ai_answers_capitalize_first_unicode_letter(self):
         import room
         self.assertEqual(room.capitalize_first_letter("xin chào đại ca"), "Xin chào đại ca")
