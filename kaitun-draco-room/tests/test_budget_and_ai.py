@@ -330,5 +330,63 @@ class AIResponseParsingTests(unittest.TestCase):
         self.assertEqual((input_tokens, output_tokens), (90, 42))
 
 
+class VietnameseUnicodeAndChatDisplayTests(unittest.TestCase):
+    def test_vietnamese_text_survives_sqlite_render_and_txt_export(self):
+        import room
+        import storage
+        from unittest.mock import patch
+
+        sample = (
+            "Tiếng Việt: á à ả ã ạ; ă â ê ô ơ ư; "
+            "Đặng Thị Ánh; ĐẠI CA; Trường học – Việt Nam."
+        )
+        decomposed = "Tiếng Việt: á à ả ã ạ; ă â ê ô ơ ư."
+        expected = __import__("unicodedata").normalize("NFC", decomposed)
+
+        with tempfile.TemporaryDirectory() as temp:
+            db_path = Path(temp) / "room.sqlite3"
+            fake_room = Path(temp) / "room.py"
+            with patch.object(room, "__file__", str(fake_room)), \\
+                 patch.object(storage, "DB_PATH", db_path):
+                storage.initialize()
+                storage.save_message("YOU", decomposed)
+                storage.save_message("GPT", sample)
+                storage.save_message("SYSTEM", "Đã lưu lịch sử tiếng Việt.")
+
+                history = storage.get_history()
+                self.assertEqual(history[0]["content"], expected)
+                self.assertEqual(history[1]["content"], sample)
+
+                old_messages = room.messages
+                try:
+                    room.messages = [
+                        {"sender": "YOU", "content": sample, "created_at": "2026-12-28T12:00:00+07:00"},
+                        {"sender": "GPT", "content": sample, "created_at": "2026-12-28T12:00:01+07:00"},
+                        {"sender": "GEMINI", "content": sample, "created_at": "2026-12-28T12:00:02+07:00"},
+                        {"sender": "SYSTEM", "content": "Đã lưu lịch sử tiếng Việt.", "created_at": "2026-12-28T12:00:03+07:00"},
+                    ]
+                    rendered = "".join(text for _, text in room.render_messages())
+                    self.assertIn("Đại ca có việc cần nhờ", rendered)
+                    self.assertIn("ChatGPT", rendered)
+                    self.assertIn("Gemini", rendered)
+                    self.assertIn("ĐẠI CA", rendered)
+                    self.assertIn("ă â ê ô ơ ư", rendered)
+                    self.assertIn("• Đã lưu lịch sử tiếng Việt.", rendered)
+                    self.assertNotIn("HỆ THỐNG", rendered)
+                    self.assertNotIn("SYSTEM:", rendered)
+                finally:
+                    room.messages = old_messages
+
+                room.save_text_file("all tieng_viet")
+                target = Path(temp) / "exports" / "tieng_viet.txt"
+                saved_bytes = target.read_bytes()
+                saved = saved_bytes.decode("utf-8", errors="strict")
+                self.assertIn("Đặng Thị Ánh", saved)
+                self.assertIn("ă â ê ô ơ ư", saved)
+                self.assertIn("•", saved)
+                self.assertNotIn("HỆ THỐNG:", saved)
+                self.assertNotIn("�", saved)
+
+
 if __name__ == "__main__":
     unittest.main()
