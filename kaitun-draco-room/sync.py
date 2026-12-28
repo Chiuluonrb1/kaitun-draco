@@ -41,6 +41,7 @@ ALLOW = (
     "github_bridge.py",
     "setup_github.py",
     "offline_ai.py",
+    "setup_offline_termux.sh",
 )
 SECRET_PATTERNS = (
     re.compile(rb"sk-[A-Za-z0-9_-]{20,}"),

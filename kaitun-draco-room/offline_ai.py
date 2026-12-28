@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -17,8 +19,11 @@ from typing import Any
 import storage
 
 DEFAULT_URL = "http://127.0.0.1:8080/v1/chat/completions"
-DEFAULT_MODEL = "local-model"
+DEFAULT_MODEL = "kaitun-local-qwen3"
+DEFAULT_MODEL_PATH = Path.home() / "models" / "Qwen3-0.6B-Q4_K_M.gguf"
+DEFAULT_SERVER_BIN = Path.home() / "llama.cpp" / "build" / "bin" / "llama-server"
 MAX_CONTEXT_BYTES = 10_000
+_SERVER_LOCK = threading.Lock()
 MAX_OUTPUT_TOKENS = 384
 MAX_RESPONSE_BYTES = 2_000_000
 
@@ -64,6 +69,100 @@ def status_summary() -> str:
         return f"Cấu hình chưa hợp lệ: {exc}"
 
 
+def _is_server_healthy(endpoint: str) -> bool:
+    parsed = urllib.parse.urlsplit(endpoint)
+    health_url = urllib.parse.urlunsplit(
+        (parsed.scheme, parsed.netloc, "/health", "", "")
+    )
+    try:
+        request = urllib.request.Request(health_url, method="GET")
+        with urllib.request.urlopen(request, timeout=1.5) as response:
+            return 200 <= response.status < 300
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return False
+
+
+def _ensure_local_server(endpoint: str, timeout: int) -> None:
+    """Start the local llama.cpp server on demand, never on a non-loopback host."""
+    if _is_server_healthy(endpoint):
+        return
+
+    parsed = urllib.parse.urlsplit(endpoint)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or 80
+    server_bin = Path(
+        os.environ.get("KDR_LLAMA_SERVER_BIN", str(DEFAULT_SERVER_BIN))
+    ).expanduser()
+    model_path = Path(
+        os.environ.get("KDR_LOCAL_MODEL_PATH", str(DEFAULT_MODEL_PATH))
+    ).expanduser()
+
+    if server_bin.is_symlink() or not server_bin.is_file():
+        raise RuntimeError(
+            "Chưa cài llama-server. Chạy: bash setup_offline_termux.sh "
+            "trong thư mục kaitun-draco-room."
+        )
+    if model_path.is_symlink() or not model_path.is_file():
+        raise RuntimeError(
+            "Chưa tải model offline Qwen3. Chạy: bash setup_offline_termux.sh "
+            "trong thư mục kaitun-draco-room."
+        )
+
+    try:
+        context = int(os.environ.get("KDR_LOCAL_CONTEXT", "2048"))
+        threads = int(os.environ.get("KDR_LOCAL_THREADS", "2"))
+        startup_timeout = int(os.environ.get("KDR_LOCAL_STARTUP_TIMEOUT", "120"))
+    except ValueError as exc:
+        raise RuntimeError("Cấu hình llama-server phải là số nguyên.") from exc
+    context = max(512, min(context, 8192))
+    threads = max(1, min(threads, 8))
+    startup_timeout = max(10, min(startup_timeout, 240))
+
+    with _SERVER_LOCK:
+        if _is_server_healthy(endpoint):
+            return
+        log_dir = Path.home() / ".local" / "state" / "kaitun-draco-room"
+        log_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            os.chmod(log_dir, 0o700)
+        except OSError:
+            pass
+        log_path = log_dir / "llama-server.log"
+        command = [
+            str(server_bin), "-m", str(model_path),
+            "--alias", DEFAULT_MODEL,
+            "--host", host, "--port", str(port),
+            "-c", str(context), "-t", str(threads),
+        ]
+        try:
+            with log_path.open("ab") as log_stream:
+                subprocess.Popen(
+                    command,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log_stream,
+                    stderr=subprocess.STDOUT,
+                    cwd=str(Path.home()),
+                    close_fds=True,
+                    start_new_session=True,
+                )
+        except OSError as exc:
+            raise RuntimeError("Không khởi động được llama-server: " + str(exc)) from exc
+
+        deadline = time.monotonic() + startup_timeout
+        while time.monotonic() < deadline:
+            if _is_server_healthy(endpoint):
+                return
+            time.sleep(1)
+        try:
+            detail = log_path.read_text(encoding="utf-8", errors="replace")[-700:]
+        except OSError:
+            detail = ""
+        raise RuntimeError(
+            "llama-server không sẵn sàng sau khi khởi động. "
+            + (detail.strip()[-500:] if detail.strip() else "Kiểm tra dung lượng/RAM và file model.")
+        )
+
+
 def _conversation() -> list[dict[str, str]]:
     history = storage.get_history(limit=30)
     selected: list[dict[str, str]] = []
@@ -104,6 +203,7 @@ def ask(provider: str) -> tuple[str, float]:
     if provider not in ("openai", "gemini"):
         raise ValueError("Vai AI cục bộ không được hỗ trợ.")
     endpoint, model, timeout = _configuration()
+    _ensure_local_server(endpoint, timeout)
     persona = (
         "ChatGPT" if provider == "openai" else "Gemini"
     )

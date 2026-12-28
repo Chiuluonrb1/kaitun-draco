@@ -37,5 +37,7 @@ jobs:
             kaitun-draco-room/setup_github.py \
             kaitun-draco-room/sync.py \
             kaitun-draco-room/ui_test.py
+      - name: Validate Termux offline installer syntax
+        run: bash -n kaitun-draco-room/setup_offline_termux.sh
       - name: Run offline regression tests
         run: python -m unittest discover -s kaitun-draco-room/tests -v

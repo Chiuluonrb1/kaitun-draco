@@ -836,7 +836,8 @@ class OfflineAIFallbackTests(unittest.TestCase):
             "KDR_LOCAL_MODEL": "test-local",
         }), patch.object(offline_ai, "_conversation", return_value=[
             {"role": "user", "content": "Xin chào"}
-        ]), patch.object(offline_ai.urllib.request, "urlopen", return_value=FakeResponse()) as urlopen:
+        ]), patch.object(offline_ai, "_ensure_local_server"), \
+             patch.object(offline_ai.urllib.request, "urlopen", return_value=FakeResponse()) as urlopen:
             answer, elapsed = offline_ai.ask("openai")
 
         self.assertEqual(answer, "Xin chào Đại ca từ model cục bộ.")
@@ -877,3 +878,14 @@ class OfflineAIFallbackTests(unittest.TestCase):
         finally:
             room.task_queue = original_queue
             room.stop_event = original_stop
+
+
+class OfflineInstallerTests(unittest.TestCase):
+    def test_installer_script_exists_and_contains_safe_offline_defaults(self):
+        script = ROOT / "setup_offline_termux.sh"
+        self.assertTrue(script.is_file())
+        text = script.read_text(encoding="utf-8")
+        self.assertIn("127.0.0.1", text)
+        self.assertIn("Qwen3-0.6B-Q4_K_M.gguf", text)
+        self.assertIn("llama-server", text)
+        self.assertIn("https://huggingface.co/tensorblock/", text)

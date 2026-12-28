@@ -832,10 +832,11 @@ def handle_command(command: str) -> bool:
         add_message(
             "SYSTEM",
             "AI cục bộ: " + offline_ai.status_summary() + "\n"
-            "Cần chạy llama.cpp llama-server cùng một model GGUF trên điện thoại. "
-            "Ví dụ: llama-server -m ~/models/assistant.gguf --host 127.0.0.1 --port 8080 -c 2048. "
-            "Sau khi server chạy, cả hai vai ChatGPT/Gemini sẽ tự dùng model cục bộ khi mất mạng "
-            "hoặc chưa có API key. Nhãn CỤC BỘ cho biết đây không phải model đám mây."
+            "Cài AI offline một lần bằng lệnh trong Termux: "
+            "cd ~/kaitun-draco-room && bash setup_offline_termux.sh. "
+            "Lệnh sẽ biên dịch llama.cpp và tải model Qwen3 khoảng 484 MB; "
+            "khi cần offline, phòng chat tự khởi động llama-server. "
+            "Cả hai vai local dùng cùng một model nhẹ, không phải dịch vụ ChatGPT/Gemini đám mây."
         )
         return True
     if value == "/budget":
