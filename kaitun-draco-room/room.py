@@ -397,17 +397,28 @@ def ask_provider(provider: str) -> tuple[str, float]:
         raise RuntimeError(str(exc)) from exc
 
 
+
+def ask_chatgpt() -> tuple[str, float]:
+    """Gọi riêng ChatGPT bằng cấu hình và ngân sách OpenAI."""
+    return ask_provider("openai")
+
+
+def ask_gemini() -> tuple[str, float]:
+    """Gọi riêng Gemini bằng cấu hình và ngân sách Google."""
+    return ask_provider("gemini")
+
+
 def _ai_worker() -> None:
     while True:
         prompt = task_queue.get()
         try:
             if prompt is None:
                 return
-            for provider, sender in (("openai", "GPT"), ("gemini", "GEMINI")):
+            for ask_ai, sender in ((ask_chatgpt, "GPT"), (ask_gemini, "GEMINI")):
                 if stop_event.is_set():
                     break
                 try:
-                    answer, cost = ask_provider(provider)
+                    answer, cost = ask_ai()
                     add_message(sender, answer)
                     add_message(
                         "SYSTEM",
