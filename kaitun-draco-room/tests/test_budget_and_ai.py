@@ -179,6 +179,9 @@ class AIResponseParsingTests(unittest.TestCase):
                 saved = target.read_text(encoding="utf-8")
                 self.assertIn("Ý kiến ChatGPT", saved)
                 self.assertIn("Ý kiến Gemini", saved)
+                self.assertIn("\nÝ kiến ChatGPT\n", saved)
+                self.assertIn("\nÝ kiến Gemini\n", saved)
+                self.assertNotIn("\\nÝ kiến", saved)
                 self.assertNotIn("Nội dung của Đại ca", saved)
 
     def test_gemini_includes_thinking_tokens_in_billed_output(self):
