@@ -228,6 +228,22 @@ class AIResponseParsingTests(unittest.TestCase):
                 self.assertNotIn("\\nÝ kiến", saved)
                 self.assertNotIn("Nội dung của Đại ca", saved)
 
+    def test_gemini_total_token_fallback_does_not_double_count_thinking(self):
+        import room
+
+        text, input_tokens, output_tokens = room._extract_gemini({
+            "candidates": [{
+                "content": {"parts": [{"text": "Xin chào"}]}
+            }],
+            "usageMetadata": {
+                "promptTokenCount": 90,
+                "thoughtsTokenCount": 12,
+                "totalTokenCount": 132,
+            },
+        })
+        self.assertEqual(text, "Xin chào")
+        self.assertEqual((input_tokens, output_tokens), (90, 42))
+
     def test_gemini_includes_thinking_tokens_in_billed_output(self):
         import room
         text, input_tokens, output_tokens = room._extract_gemini({
