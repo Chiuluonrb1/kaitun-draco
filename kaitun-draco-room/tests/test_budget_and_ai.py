@@ -92,10 +92,10 @@ class BudgetMigrationTests(unittest.TestCase):
         self.assertEqual(status["reserved_vnd"], 0)
         with budget.connect() as conn:
             usage = conn.execute(
-                "SELECT over_reservation FROM api_usage "
+                "SELECT cost_vnd, reserved_vnd FROM api_usage "
                 "WHERE reservation_id = ?", (reservation,)
             ).fetchone()
-        self.assertEqual(usage["over_reservation"], 1)
+        self.assertGreater(usage["cost_vnd"], usage["reserved_vnd"])
 
         # Actual overage is recorded; subsequent requests must be rejected.
         with self.assertRaisesRegex(RuntimeError, "VUOT NGAN SACH"):
