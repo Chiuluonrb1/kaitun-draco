@@ -791,3 +791,89 @@ class GitHubBridgeSafetyTests(unittest.TestCase):
                 "kaitun-draco-room/budget.py": b"VALUE = 'candidate'\n",
                 "kaitun-draco-room/tests/test_budget_and_ai.py": candidate_test.encode("utf-8"),
             }, project_root=root)
+
+
+class OfflineAIFallbackTests(unittest.TestCase):
+    def test_local_endpoint_rejects_non_loopback_hosts(self):
+        import offline_ai
+        with patch.dict("os.environ", {
+            "KDR_LOCAL_AI_URL": "http://example.com/v1/chat/completions"
+        }):
+            with self.assertRaisesRegex(RuntimeError, "chính điện thoại"):
+                offline_ai._configuration()
+
+    def test_local_endpoint_and_model_are_configurable(self):
+        import offline_ai
+        with patch.dict("os.environ", {
+            "KDR_LOCAL_AI_URL": "http://127.0.0.1:9090/v1/chat/completions",
+            "KDR_LOCAL_MODEL": "qwen-local",
+            "KDR_LOCAL_TIMEOUT": "30",
+        }):
+            self.assertEqual(
+                offline_ai._configuration(),
+                ("http://127.0.0.1:9090/v1/chat/completions", "qwen-local", 30),
+            )
+
+    def test_local_reply_uses_loopback_and_does_not_require_api_key(self):
+        import offline_ai
+        from unittest.mock import patch
+        from io import BytesIO
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self, limit):
+                return json.dumps({
+                    "choices": [{
+                        "message": {"content": "Xin chào Đại ca từ model cục bộ."}
+                    }]
+                }).encode("utf-8")
+
+        with patch.dict("os.environ", {
+            "KDR_LOCAL_AI_URL": "http://127.0.0.1:8080/v1/chat/completions",
+            "KDR_LOCAL_MODEL": "test-local",
+        }), patch.object(offline_ai, "_conversation", return_value=[
+            {"role": "user", "content": "Xin chào"}
+        ]), patch.object(offline_ai.urllib.request, "urlopen", return_value=FakeResponse()) as urlopen:
+            answer, elapsed = offline_ai.ask("openai")
+
+        self.assertEqual(answer, "Xin chào Đại ca từ model cục bộ.")
+        self.assertGreaterEqual(elapsed, 0)
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.full_url, "http://127.0.0.1:8080/v1/chat/completions")
+        payload = json.loads(request.data.decode("utf-8"))
+        self.assertEqual(payload["model"], "test-local")
+        self.assertEqual(payload["messages"][-1]["content"], "Xin chào")
+        self.assertNotIn("Authorization", request.headers)
+
+    def test_worker_uses_separate_local_personas_when_cloud_fails(self):
+        import queue
+        import threading
+        import room
+
+        original_queue = room.task_queue
+        original_stop = room.stop_event
+        room.task_queue = queue.Queue()
+        room.stop_event = threading.Event()
+        room.task_queue.put("Tin nhắn offline")
+        room.task_queue.put(None)
+        captured = []
+        try:
+            with patch.object(room, "ask_chatgpt", side_effect=RuntimeError("offline")), \
+                 patch.object(room, "ask_gemini", side_effect=RuntimeError("offline")), \
+                 patch.object(room.offline_ai, "ask", side_effect=[
+                     ("Trả lời cục bộ GPT", 0.3),
+                     ("Trả lời cục bộ Gemini", 0.4),
+                 ]) as local_ask, \
+                 patch.object(room, "add_message",
+                              side_effect=lambda sender, content: captured.append((sender, content))):
+                room._ai_worker()
+            self.assertEqual(local_ask.call_args_list[0].args, ("openai",))
+            self.assertEqual(local_ask.call_args_list[1].args, ("gemini",))
+            self.assertIn(("GPT_LOCAL", "Trả lời cục bộ GPT"), captured)
+            self.assertIn(("GEMINI_LOCAL", "Trả lời cục bộ Gemini"), captured)
+        finally:
+            room.task_queue = original_queue
+            room.stop_event = original_stop

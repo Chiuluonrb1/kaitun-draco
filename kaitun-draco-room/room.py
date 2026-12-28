@@ -29,6 +29,7 @@ from prompt_toolkit.widgets import TextArea
 import budget
 import secrets_store
 import storage
+import offline_ai
 
 TITLE = "NHÓM 2 THẰNG TAY SAI"
 OPENAI_MODEL = "gpt-6-luna"
@@ -107,7 +108,7 @@ def load_history() -> None:
 def add_message(sender: str, content: str) -> None:
     sender = str(sender).strip().upper()
     content = unicodedata.normalize("NFC", str(content))
-    if sender in ("GPT", "GEMINI"):
+    if sender in ("GPT", "GEMINI", "GPT_LOCAL", "GEMINI_LOCAL"):
         content = capitalize_first_letter(content)
     if not content.strip():
         return
@@ -132,6 +133,8 @@ def display_name(sender: str) -> str:
         "YOU": "Đại ca có việc cần nhờ",
         "GPT": "ChatGPT",
         "GEMINI": "Gemini",
+        "GPT_LOCAL": "ChatGPT · MÔ HÌNH CỤC BỘ",
+        "GEMINI_LOCAL": "Gemini · MÔ HÌNH CỤC BỘ",
     }
     return names.get(sender, sender)
 
@@ -204,7 +207,7 @@ def render_messages():
     for item in snapshot:
         sender = str(item.get("sender", "SYSTEM")).strip().upper()
         content = unicodedata.normalize("NFC", str(item.get("content", "")))
-        if sender in ("GPT", "GEMINI"):
+        if sender in ("GPT", "GEMINI", "GPT_LOCAL", "GEMINI_LOCAL"):
             content = capitalize_first_letter(content)
         timestamp = format_timestamp(item.get("created_at"))
 
@@ -222,7 +225,7 @@ def render_messages():
             for line in _wrap_display_text(content, max(12, terminal_width - 6)):
                 result.append(("", "  " + line + "\n"))
         else:
-            style_name = "class:gpt" if sender == "GPT" else "class:gemini"
+            style_name = "class:gpt" if sender in ("GPT", "GPT_LOCAL") else "class:gemini"
             result.append(("", f"[{timestamp}] "))
             result.append((style_name, display_name(sender) + "\n"))
             result.append(("", "  ┌" + horizontal + "┐\n"))
@@ -259,6 +262,7 @@ def _status_text() -> str:
         f"Khóa OpenAI: {'đã lưu' if configured['openai'] else 'chưa có'}; "
         f"khóa Gemini: {'đã lưu' if configured['gemini'] else 'chưa có'}.\n"
         f"Mô hình ChatGPT: {OPENAI_MODEL}; Gemini: {GEMINI_MODEL}.\n"
+        + offline_ai.status_summary() + "\n"
         + _budget_summary()
     )
 
@@ -270,7 +274,7 @@ def _conversation(provider: str) -> list[dict[str, str]]:
 
     for item in reversed(history):
         sender = str(item.get("sender", "")).upper()
-        if sender not in ("YOU", "GPT", "GEMINI"):
+        if sender not in ("YOU", "GPT", "GEMINI", "GPT_LOCAL", "GEMINI_LOCAL"):
             continue
         content = str(item.get("content", "")).strip()
         if not content:
@@ -681,27 +685,51 @@ def ask_gemini() -> tuple[str, float]:
     return ask_provider("gemini")
 
 
+def _ask_agent_with_fallback(ask_ai, provider: str, sender: str) -> None:
+    """Use the cloud provider when configured; otherwise fall back to loopback AI."""
+    try:
+        answer, cost = ask_ai()
+        add_message(sender, answer)
+        add_message(
+            "SYSTEM",
+            f"Chi phí ghi nhận {display_name(sender)}: {cost:,.4f}đ."
+        )
+        return
+    except Exception:
+        # Do not echo provider errors: they may contain request metadata.
+        pass
+
+    try:
+        answer, elapsed = offline_ai.ask(provider)
+        add_message(sender + "_LOCAL", answer)
+        add_message(
+            "SYSTEM",
+            f"{display_name(sender)} đang trả lời bằng mô hình AI cục bộ "
+            f"(offline/local, không tính phí API; {elapsed:.1f}s). "
+            "Đây không phải phản hồi từ dịch vụ ChatGPT/Gemini trên đám mây."
+        )
+    except Exception as local_error:
+        add_message(
+            "SYSTEM",
+            f"{display_name(sender)} chưa trả lời được. "
+            "Cần API key online hợp lệ hoặc máy chủ AI cục bộ đang chạy. "
+            f"Chi tiết offline: {str(local_error)[:220]}"
+        )
+
+
 def _ai_worker() -> None:
     while True:
         prompt = task_queue.get()
         try:
             if prompt is None:
                 return
-            for ask_ai, sender in ((ask_chatgpt, "GPT"), (ask_gemini, "GEMINI")):
+            for ask_ai, provider, sender in (
+                (ask_chatgpt, "openai", "GPT"),
+                (ask_gemini, "gemini", "GEMINI"),
+            ):
                 if stop_event.is_set():
                     break
-                try:
-                    answer, cost = ask_ai()
-                    add_message(sender, answer)
-                    add_message(
-                        "SYSTEM",
-                        f"Chi phí ghi nhận {display_name(sender)}: {cost:,.4f}đ."
-                    )
-                except Exception as exc:
-                    add_message(
-                        "SYSTEM",
-                        f"{display_name(sender)} chưa trả lời: {exc}"
-                    )
+                _ask_agent_with_fallback(ask_ai, provider, sender)
         finally:
             task_queue.task_done()
 
@@ -723,10 +751,10 @@ def save_text_file(arguments: str) -> str:
 
     history = storage.get_history()
     allowed = {
-        "all": {"YOU", "GPT", "GEMINI", "SYSTEM"},
-        "gpt": {"GPT"},
-        "gemini": {"GEMINI"},
-        "both": {"GPT", "GEMINI"},
+        "all": {"YOU", "GPT", "GEMINI", "GPT_LOCAL", "GEMINI_LOCAL", "SYSTEM"},
+        "gpt": {"GPT", "GPT_LOCAL"},
+        "gemini": {"GEMINI", "GEMINI_LOCAL"},
+        "both": {"GPT", "GEMINI", "GPT_LOCAL", "GEMINI_LOCAL"},
     }[selection]
     lines = []
     for item in history:
@@ -784,9 +812,9 @@ def handle_command(command: str) -> bool:
     if value == "/help":
         add_message(
             "SYSTEM",
-            "Lệnh: /help, /input, /budget, /status, /github, /keys, /count, /history, /setup, /save, /exit. "
-            "ChatGPT và Gemini có thể đọc/sửa mã nguồn GitHub trên nhánh bridge/kaitun-draco-room "
-            "khi GitHub token đã được cấu hình; yêu cầu bằng tin nhắn bình thường."
+            "Lệnh: /help, /input, /budget, /status, /offline, /github, /keys, /count, /history, /setup, /save, /exit. "
+            "Có API key thì dùng ChatGPT/Gemini online; khi thiếu key hoặc mất mạng, tự chuyển sang AI cục bộ "
+            "nếu llama-server đang chạy. GitHub chỉ thao tác trên nhánh bridge/kaitun-draco-room."
         )
         return True
     if value == "/input":
@@ -798,6 +826,16 @@ def handle_command(command: str) -> bool:
             "AI Room không tự thay 'ee' thành 'ê' vì sẽ làm sai tiếng Anh, tên riêng và lệnh. "
             "Tạm thời hãy soạn nội dung trong ứng dụng có Telex hoạt động, sao chép đoạn đã hoàn chỉnh rồi dán vào AI Room. "
             "Sửa tận gốc cần hỗ trợ InputConnection ở ứng dụng Termux; Python trong AI Room không thể tự xử lý thay."
+        )
+        return True
+    if value == "/offline":
+        add_message(
+            "SYSTEM",
+            "AI cục bộ: " + offline_ai.status_summary() + "\n"
+            "Cần chạy llama.cpp llama-server cùng một model GGUF trên điện thoại. "
+            "Ví dụ: llama-server -m ~/models/assistant.gguf --host 127.0.0.1 --port 8080 -c 2048. "
+            "Sau khi server chạy, cả hai vai ChatGPT/Gemini sẽ tự dùng model cục bộ khi mất mạng "
+            "hoặc chưa có API key. Nhãn CỤC BỘ cho biết đây không phải model đám mây."
         )
         return True
     if value == "/budget":
@@ -952,7 +990,9 @@ def main() -> int:
         add_message("SYSTEM", "Chào mừng Đại ca đến với Nhóm 2 thằng tay sai!")
         add_message(
             "SYSTEM",
-            "Lịch sử được lưu tự động. ChatGPT/Gemini sẽ trả lời khi có khóa và còn hạn mức."
+            "Lịch sử được lưu tự động. Có API key thì dùng ChatGPT/Gemini online; "
+            "khi mất mạng sẽ tự dùng AI cục bộ nếu llama-server đã được cài và chạy. "
+            "Gõ /offline để xem cách bật AI cục bộ."
         )
 
     app = build_app()

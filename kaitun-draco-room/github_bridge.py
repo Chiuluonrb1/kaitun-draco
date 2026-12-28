@@ -28,7 +28,7 @@ PROJECT_PREFIX = "kaitun-draco-room/"
 ALLOWED_FILES = {
     "budget.py", "budget_v2.py", "room.py", "secrets_store.py",
     "setup_keys.py", "storage.py", "ui_test.py", "sync.py",
-    "github_bridge.py", "setup_github.py",
+    "github_bridge.py", "setup_github.py", "offline_ai.py",
     "tests/test_budget_and_ai.py",
 }
 SECRET_PATTERNS = (

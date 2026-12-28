@@ -33,6 +33,7 @@ jobs:
             kaitun-draco-room/secrets_store.py \
             kaitun-draco-room/setup_keys.py \
             kaitun-draco-room/github_bridge.py \
+            kaitun-draco-room/offline_ai.py \
             kaitun-draco-room/setup_github.py \
             kaitun-draco-room/sync.py \
             kaitun-draco-room/ui_test.py
