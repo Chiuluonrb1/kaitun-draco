@@ -328,6 +328,7 @@ def configure_price(
             + ", ".join(updates)
         )
         columns_conn.execute(sql, values)
+        columns_conn.commit()
     finally:
         columns_conn.close()
 
