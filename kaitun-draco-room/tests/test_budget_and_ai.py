@@ -294,7 +294,7 @@ class AIResponseParsingTests(unittest.TestCase):
                 self.assertIn("Ý kiến Gemini", saved)
                 self.assertIn("\nÝ kiến ChatGPT\n", saved)
                 self.assertIn("\nÝ kiến Gemini\n", saved)
-                self.assertNotIn("\\nÝ kiến", saved)
+                self.assertNotIn("\nÝ kiến", saved)
                 self.assertNotIn("Nội dung của Đại ca", saved)
 
     def test_gemini_total_token_fallback_does_not_double_count_thinking(self):
@@ -443,8 +443,8 @@ class GitHubBridgeSafetyTests(unittest.TestCase):
         import github_bridge
 
         result = github_bridge.validate_patch({
-            "room.py": "VALUE = 'Tiếng Việt'\\n",
-            "tests/test_budget_and_ai.py": "import unittest\\n",
+            "room.py": "VALUE = 'Tiếng Việt'\n",
+            "tests/test_budget_and_ai.py": "import unittest\n",
         })
         self.assertEqual(
             set(result),
@@ -458,18 +458,18 @@ class GitHubBridgeSafetyTests(unittest.TestCase):
         import github_bridge
 
         with self.assertRaisesRegex(ValueError, "ngoai danh sach"):
-            github_bridge.validate_patch({"../main/room.py": "pass\\n"})
+            github_bridge.validate_patch({"../main/room.py": "pass\n"})
 
     def test_bridge_rejects_secret_like_content(self):
         import github_bridge
 
         with self.assertRaisesRegex(ValueError, "secret"):
             github_bridge.validate_patch({
-                "room.py": "TOKEN = 'ghp_" + ("A" * 30) + "'\\n"
+                "room.py": "TOKEN = 'ghp_" + ("A" * 30) + "'\n"
             })
 
     def test_bridge_rejects_invalid_python_before_network(self):
         import github_bridge
 
         with self.assertRaises(SyntaxError):
-            github_bridge.validate_patch({"room.py": "def broken(:\\n"})
+            github_bridge.validate_patch({"room.py": "def broken(:\n"})
