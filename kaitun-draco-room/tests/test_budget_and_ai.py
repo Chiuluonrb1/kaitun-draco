@@ -1,0 +1,179 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import budget
+
+
+class BudgetMigrationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        budget.DB_PATH = Path(self.temp.name) / "room.sqlite3"
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def _configure(self):
+        budget.initialize()
+        budget.configure_price("openai", "test-model", 0.10, 0.50, 30000)
+
+    def test_new_database_reserve_submit_and_settle(self):
+        self._configure()
+        reservation = budget.reserve_call(
+            "openai", "test-model", 1000, 500
+        )
+        self.assertGreater(budget.get_status()["reserved_vnd"], 0)
+        budget.mark_submitted(reservation)
+        cost = budget.settle_call(reservation, 300, 120)
+        self.assertGreaterEqual(cost, 0)
+        status = budget.get_status()
+        self.assertEqual(status["reserved_vnd"], 0)
+        self.assertGreater(status["spent_vnd"], 0)
+        self.assertEqual(
+            budget.settle_call(reservation, 300, 120), cost
+        )
+
+    def test_hard_cap_leaves_safety_reserve(self):
+        self._configure()
+        with self.assertRaises(ValueError):
+            budget.set_limit(100000)
+        self.assertEqual(budget.get_limit(), 85000)
+
+    def test_unknown_submission_is_held_after_restart(self):
+        self._configure()
+        reservation = budget.reserve_call(
+            "openai", "test-model", 1000, 500
+        )
+        budget.mark_submitted(reservation)
+        budget.initialize()
+        status = budget.get_status()
+        self.assertEqual(status["unknown_reservations"], 1)
+        self.assertGreater(status["reserved_vnd"], 0)
+
+    def test_explicit_http_rejection_releases_reservation(self):
+        self._configure()
+        reservation = budget.reserve_call(
+            "openai", "test-model", 1000, 500
+        )
+        budget.mark_submitted(reservation)
+        self.assertTrue(budget.release_rejected_call(reservation, 401))
+        self.assertEqual(budget.get_status()["reserved_vnd"], 0)
+
+    def test_migrates_legacy_budget_v2_schema_without_dropping_rows(self):
+        db = sqlite3.connect(budget.DB_PATH)
+        db.executescript("""
+            CREATE TABLE budget_settings (
+                id INTEGER PRIMARY KEY,
+                total_limit_vnd REAL NOT NULL,
+                internal_limit_vnd REAL NOT NULL,
+                safety_reserve_vnd REAL NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            INSERT INTO budget_settings VALUES (1, 100000, 85000, 15000, 'old');
+
+            CREATE TABLE api_prices (
+                provider TEXT NOT NULL,
+                model TEXT NOT NULL,
+                input_usd_per_million REAL NOT NULL,
+                output_usd_per_million REAL NOT NULL,
+                usd_to_vnd REAL NOT NULL,
+                verified_at TEXT NOT NULL,
+                PRIMARY KEY(provider, model)
+            );
+            INSERT INTO api_prices VALUES ('openai', 'test-model', 0.1, 0.5, 30000, 'old');
+
+            CREATE TABLE api_reservations (
+                reservation_id TEXT PRIMARY KEY,
+                provider TEXT NOT NULL,
+                model TEXT NOT NULL,
+                month TEXT NOT NULL,
+                estimated_input_tokens INTEGER NOT NULL,
+                estimated_output_tokens INTEGER NOT NULL,
+                reserved_vnd REAL NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            INSERT INTO api_reservations VALUES
+                ('legacy-hold', 'openai', 'test-model', '2026-12',
+                 500, 500, 123.0, 'old');
+
+            CREATE TABLE api_usage (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                reservation_id TEXT NOT NULL UNIQUE,
+                provider TEXT NOT NULL,
+                model TEXT NOT NULL,
+                month TEXT NOT NULL,
+                input_tokens INTEGER NOT NULL,
+                output_tokens INTEGER NOT NULL,
+                cost_vnd REAL NOT NULL,
+                reserved_vnd REAL NOT NULL,
+                over_reservation INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX idx_usage_month ON api_usage(month);
+            CREATE INDEX idx_usage_provider_month ON api_usage(provider, month);
+        """)
+        db.commit()
+        db.close()
+
+        budget.initialize()
+        self.assertEqual(budget.get_limit(), 85000)
+        with budget.connect() as conn:
+            old_hold = conn.execute(
+                "SELECT reserved_vnd FROM api_reservations "
+                "WHERE reservation_id='legacy-hold'"
+            ).fetchone()
+        self.assertEqual(float(old_hold["reserved_vnd"]), 123.0)
+
+        reservation = budget.reserve_call(
+            "openai", "test-model", 1000, 500
+        )
+        budget.mark_submitted(reservation)
+        cost = budget.settle_call(reservation, 100, 50)
+        self.assertGreaterEqual(cost, 0)
+        with budget.connect() as conn:
+            usage_count = conn.execute(
+                "SELECT COUNT(*) FROM api_usage"
+            ).fetchone()[0]
+        self.assertEqual(usage_count, 1)
+
+
+class AIResponseParsingTests(unittest.TestCase):
+    def test_openai_responses_api_text_and_usage(self):
+        import room
+        text, input_tokens, output_tokens = room._extract_openai({
+            "output": [{
+                "type": "message",
+                "content": [{"type": "output_text", "text": "Chào Đại ca"}],
+            }],
+            "usage": {"input_tokens": 80, "output_tokens": 25},
+        })
+        self.assertEqual(text, "Chào Đại ca")
+        self.assertEqual((input_tokens, output_tokens), (80, 25))
+
+    def test_gemini_includes_thinking_tokens_in_billed_output(self):
+        import room
+        text, input_tokens, output_tokens = room._extract_gemini({
+            "candidates": [{
+                "content": {"parts": [{"text": "Xin chào"}]}
+            }],
+            "usageMetadata": {
+                "promptTokenCount": 90,
+                "candidatesTokenCount": 30,
+                "thoughtsTokenCount": 12,
+                "totalTokenCount": 132,
+            },
+        })
+        self.assertEqual(text, "Xin chào")
+        self.assertEqual((input_tokens, output_tokens), (90, 42))
+
+
+if __name__ == "__main__":
+    unittest.main()
