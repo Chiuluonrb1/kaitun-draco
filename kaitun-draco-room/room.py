@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import json
 import queue
+import re
+import os
 import threading
 import urllib.error
 import urllib.request
 from datetime import date, datetime
+from pathlib import Path
 from decimal import Decimal
 from typing import Any
 
@@ -419,6 +422,72 @@ def _ai_worker() -> None:
             task_queue.task_done()
 
 
+def save_text_file(arguments: str) -> str:
+    """Export chat or AI answers to a private local TXT file."""
+    parts = arguments.strip().split(maxsplit=1)
+    selection = parts[0].lower() if parts else "all"
+    raw_name = parts[1].strip() if len(parts) > 1 else ""
+    if selection not in ("all", "gpt", "gemini", "both"):
+        raise ValueError("Cú pháp: /save [all|gpt|gemini|both] [ten_file]")
+
+    stem = re.sub(r"[^A-Za-z0-9_-]+", "_", raw_name).strip("_-")
+    stem = (stem[:48] if stem else "room_" + datetime.now().strftime("%Y%m%d_%H%M%S"))
+    export_dir = Path(__file__).resolve().parent / "exports"
+    export_dir.mkdir(parents=True, exist_ok=True)
+    if export_dir.is_symlink() or not export_dir.is_dir():
+        raise RuntimeError("Thư mục exports không an toàn.")
+
+    history = storage.get_history()
+    allowed = {
+        "all": {"YOU", "GPT", "GEMINI", "SYSTEM"},
+        "gpt": {"GPT"},
+        "gemini": {"GEMINI"},
+        "both": {"GPT", "GEMINI"},
+    }[selection]
+    lines = []
+    for item in history:
+        sender = str(item.get("sender", "SYSTEM")).upper()
+        if sender not in allowed:
+            continue
+        timestamp = format_timestamp(item.get("created_at"))
+        lines.append(f"[{timestamp}] {display_name(sender)}:")
+        lines.append(str(item.get("content", "")))
+        lines.append("")
+
+    if not lines:
+        raise RuntimeError("Chưa có nội dung phù hợp để xuất TXT.")
+
+    body = ("\\n".join(lines).rstrip() + "\\n").encode("utf-8")
+    target = export_dir / (stem + ".txt")
+    suffix = 1
+    while True:
+        try:
+            fd = os.open(
+                str(target),
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                0o600,
+            )
+            break
+        except FileExistsError:
+            target = export_dir / f"{stem}_{suffix}.txt"
+            suffix += 1
+            if suffix > 1000:
+                raise RuntimeError("Không tạo được tên file TXT duy nhất.")
+
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(body)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except Exception:
+        try:
+            target.unlink()
+        except OSError:
+            pass
+        raise
+    return f"Đã lưu {len(lines) // 3} mục vào: {target}"
+
+
 def handle_command(command: str) -> bool:
     value = command.strip().lower()
     if value in ("/exit", "/quit"):
@@ -428,7 +497,7 @@ def handle_command(command: str) -> bool:
     if value == "/help":
         add_message(
             "SYSTEM",
-            "Lệnh: /help, /budget, /status, /keys, /count, /history, /setup, /exit. "
+            "Lệnh: /help, /budget, /status, /keys, /count, /history, /setup, /save, /exit. "
             "Tin nhắn thường sẽ được gửi lần lượt cho ChatGPT rồi Gemini."
         )
         return True
@@ -465,6 +534,13 @@ def handle_command(command: str) -> bool:
             "Thoát phòng bằng Ctrl+X, sau đó chạy: python setup_keys.py. "
             "Khóa được nhập ẩn, không gửi vào chat."
         )
+        return True
+    if value == "/save" or value.startswith("/save "):
+        try:
+            result = save_text_file(command[len("/save"):])
+            add_message("SYSTEM", result)
+        except Exception as exc:
+            add_message("SYSTEM", f"Không xuất được TXT: {exc}")
         return True
     return False
 
