@@ -35,7 +35,7 @@ SECRET_PATTERNS = (
 )
 
 def read_token() -> str:
-    if TOKEN_FILE.is_symlink() or not TOKEN_FILE.is_file():
+    if TOKEN_FILE.parent.is_symlink() or TOKEN_FILE.is_symlink() or not TOKEN_FILE.is_file():
         raise RuntimeError("Chua co GitHub token. Chay: python setup_github.py")
     token = TOKEN_FILE.read_text(encoding="utf-8").strip()
     if not token or len(token) > 4096:
