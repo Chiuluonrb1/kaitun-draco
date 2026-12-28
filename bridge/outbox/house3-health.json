@@ -1,21 +1,25 @@
 {
   "protocol": "kaitun-draco-house3-health",
   "version": 1,
-  "checked_at_utc": "2026-12-28T01:05:15.950003+00:00",
-  "scan_started_at_utc": "2026-12-28T01:04:52.170267+00:00",
-  "scan_result": "failed",
-  "watch_mode": true,
-  "poll_seconds": 60,
-  "proposals_seen": 0,
+  "checked_at_utc": "2026-12-28T01:13:26.799489+00:00",
+  "scan_started_at_utc": "2026-12-28T01:13:20.913447+00:00",
+  "scan_result": "passed",
+  "watch_mode": false,
+  "poll_seconds": null,
+  "proposals_seen": 1,
   "proposal_results": {
-    "passed": 0,
+    "passed": 1,
     "failed": 0,
     "blocked": 0
   },
-  "checks": [],
-  "error": "ConnectionAbortedError: [Errno 103] Software caused connection abort",
+  "checks": [
+    "protocol_valid",
+    "inbox_read",
+    "proposal_processing_completed"
+  ],
+  "error": null,
   "python_version": "3.14.11",
-  "runner_blob_sha": "75e92f791e460b40282bd2c0fd445022b2232a54",
+  "runner_blob_sha": "dacf45d0624c0d0e592400b5d6d27817c8f26ff2",
   "execution_performed": false,
   "main_modified": false,
   "live_script_modified": false
