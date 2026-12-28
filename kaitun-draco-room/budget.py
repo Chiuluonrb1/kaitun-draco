@@ -9,7 +9,7 @@ from datetime import datetime
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "data" / "room.sqlite3"
 
-DEFAULT_BUDGET_VND = 100_000
+DEFAULT_BUDGET_VND = 85_000
 MONEY_QUANTUM = Decimal("0.000001")
 
 
@@ -81,6 +81,27 @@ def initialize():
             )
         """)
 
+        settings_columns = _columns(conn, "budget_settings")
+        if "monthly_limit_vnd" not in settings_columns:
+            conn.execute(
+                "ALTER TABLE budget_settings ADD COLUMN "
+                "monthly_limit_vnd INTEGER NOT NULL DEFAULT 85000"
+            )
+            settings_columns = _columns(conn, "budget_settings")
+            if "internal_limit_vnd" in settings_columns:
+                conn.execute("""
+                    UPDATE budget_settings
+                    SET monthly_limit_vnd =
+                        MIN(85000, MAX(1, COALESCE(internal_limit_vnd, 85000)))
+                """)
+        elif "internal_limit_vnd" in settings_columns:
+            conn.execute("""
+                UPDATE budget_settings
+                SET monthly_limit_vnd =
+                    MIN(85000, MAX(1, monthly_limit_vnd),
+                        MAX(1, COALESCE(internal_limit_vnd, 85000)))
+            """)
+
         conn.execute("""
             INSERT OR IGNORE INTO budget_settings
             (id, monthly_limit_vnd)
@@ -98,6 +119,14 @@ def initialize():
                 PRIMARY KEY (provider, model)
             )
         """)
+        price_columns = _columns(conn, "api_prices")
+        if "updated_at" not in price_columns:
+            conn.execute("ALTER TABLE api_prices ADD COLUMN updated_at TEXT")
+            if "verified_at" in price_columns:
+                conn.execute("""
+                    UPDATE api_prices SET updated_at = verified_at
+                    WHERE updated_at IS NULL
+                """)
 
         conn.execute("""
             CREATE TABLE IF NOT EXISTS api_usage (
@@ -219,8 +248,8 @@ def set_limit(amount):
     except (ValueError, TypeError, OverflowError):
         raise ValueError("Ngân sách phải là số nguyên")
 
-    if amount < 1:
-        raise ValueError("Ngân sách phải lớn hơn 0")
+    if amount < 1 or amount > 85_000:
+        raise ValueError("Hạn mức sử dụng tối đa là 85.000đ; 15.000đ còn lại được giữ dự phòng.")
 
     with connect() as conn:
         conn.execute("""
@@ -254,27 +283,38 @@ def configure_price(
         raise ValueError("Tỷ giá phải lớn hơn 0")
 
     with connect() as conn:
-        conn.execute("""
-            INSERT INTO api_prices (
-                provider, model,
-                input_usd_per_million,
-                output_usd_per_million,
-                usd_to_vnd, updated_at
-            )
-            VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT(provider, model) DO UPDATE SET
-                input_usd_per_million = excluded.input_usd_per_million,
-                output_usd_per_million = excluded.output_usd_per_million,
-                usd_to_vnd = excluded.usd_to_vnd,
-                updated_at = excluded.updated_at
-        """, (
-            provider,
-            model,
-            float(input_price),
-            float(output_price),
-            float(exchange_rate),
-            _now(),
-        ))
+        columns = _columns(conn, "api_prices")
+        names = [
+            "provider", "model", "input_usd_per_million",
+            "output_usd_per_million", "usd_to_vnd"
+        ]
+        values = [
+            provider, model, float(input_price),
+            float(output_price), float(exchange_rate)
+        ]
+        if "updated_at" in columns:
+            names.append("updated_at")
+            values.append(_now())
+        if "verified_at" in columns:
+            names.append("verified_at")
+            values.append(_now())
+        updates = [
+            "input_usd_per_million = excluded.input_usd_per_million",
+            "output_usd_per_million = excluded.output_usd_per_million",
+            "usd_to_vnd = excluded.usd_to_vnd",
+        ]
+        if "updated_at" in columns:
+            updates.append("updated_at = excluded.updated_at")
+        if "verified_at" in columns:
+            updates.append("verified_at = excluded.verified_at")
+        sql = (
+            "INSERT INTO api_prices (" + ", ".join(names) + ") "
+            "VALUES (" + ", ".join("?" for _ in names) + ") "
+            "ON CONFLICT(provider, model) DO UPDATE SET "
+            + ", ".join(updates)
+        )
+        with connect() as write_conn:
+            write_conn.execute(sql, values)
 
 
 def _cost_from_prices(
@@ -399,27 +439,31 @@ def reserve_call(
                 "VUOT NGAN SACH. TU CHOI GOI API."
             )
 
-        conn.execute("""
-            INSERT INTO api_reservations (
-                reservation_id, provider, model,
-                reserved_vnd, month, created_at,
-                input_price_snapshot,
-                output_price_snapshot,
-                exchange_rate_snapshot,
-                state
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved')
-        """, (
-            reservation_id,
-            provider,
-            model,
-            float(reserve),
-            month,
-            _now(),
-            price["input_usd_per_million"],
-            price["output_usd_per_million"],
-            price["usd_to_vnd"],
-        ))
+        reservation_columns = _columns(conn, "api_reservations")
+        reservation_values = {
+            "reservation_id": reservation_id,
+            "provider": provider,
+            "model": model,
+            "reserved_vnd": float(reserve),
+            "month": month,
+            "created_at": _now(),
+            "input_price_snapshot": price["input_usd_per_million"],
+            "output_price_snapshot": price["output_usd_per_million"],
+            "exchange_rate_snapshot": price["usd_to_vnd"],
+            "state": "reserved",
+            "estimated_input_tokens": max_input_tokens,
+            "estimated_output_tokens": max_output_tokens,
+        }
+        reservation_names = [
+            name for name in reservation_values
+            if name in reservation_columns
+        ]
+        conn.execute(
+            "INSERT INTO api_reservations (" +
+            ", ".join(reservation_names) + ") VALUES (" +
+            ", ".join("?" for _ in reservation_names) + ")",
+            [reservation_values[name] for name in reservation_names],
+        )
 
         conn.execute("""
             INSERT INTO api_call_ledger (
@@ -524,22 +568,25 @@ def settle_call(reservation_id, input_tokens, output_tokens):
             output_tokens,
         )
 
-        conn.execute("""
-            INSERT INTO api_usage (
-                provider, model,
-                input_tokens, output_tokens,
-                cost_vnd, month, created_at
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-        """, (
-            reservation["provider"],
-            reservation["model"],
-            input_tokens,
-            output_tokens,
-            float(cost),
-            reservation["month"],
-            _now(),
-        ))
+        usage_columns = _columns(conn, "api_usage")
+        usage_values = {
+            "reservation_id": reservation_id,
+            "provider": reservation["provider"],
+            "model": reservation["model"],
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "cost_vnd": float(cost),
+            "month": reservation["month"],
+            "created_at": _now(),
+            "reserved_vnd": float(reservation["reserved_vnd"]),
+            "over_reservation": int(cost > Decimal(str(reservation["reserved_vnd"]))),
+        }
+        usage_names = [name for name in usage_values if name in usage_columns]
+        conn.execute(
+            "INSERT INTO api_usage (" + ", ".join(usage_names) +
+            ") VALUES (" + ", ".join("?" for _ in usage_names) + ")",
+            [usage_values[name] for name in usage_names],
+        )
 
         conn.execute("""
             UPDATE api_call_ledger
