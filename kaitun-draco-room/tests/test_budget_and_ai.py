@@ -81,10 +81,12 @@ class BudgetMigrationTests(unittest.TestCase):
         reservation = budget.reserve_call(
             "openai", "test-model", 0, 1
         )
+        reserved_before = budget.get_status()["reserved_vnd"]
         budget.mark_submitted(reservation)
 
         # Simulate provider-reported usage much higher than the reservation.
         actual_cost = budget.settle_call(reservation, 0, 100_000)
+        self.assertGreater(actual_cost, reserved_before)
         self.assertGreater(actual_cost, 1000)
 
         status = budget.get_status()
@@ -92,10 +94,10 @@ class BudgetMigrationTests(unittest.TestCase):
         self.assertEqual(status["reserved_vnd"], 0)
         with budget.connect() as conn:
             usage = conn.execute(
-                "SELECT cost_vnd, reserved_vnd FROM api_usage "
+                "SELECT cost_vnd FROM api_usage "
                 "WHERE reservation_id = ?", (reservation,)
             ).fetchone()
-        self.assertGreater(usage["cost_vnd"], usage["reserved_vnd"])
+        self.assertAlmostEqual(usage["cost_vnd"], actual_cost)
 
         # Actual overage is recorded; subsequent requests must be rejected.
         with self.assertRaisesRegex(RuntimeError, "VUOT NGAN SACH"):
