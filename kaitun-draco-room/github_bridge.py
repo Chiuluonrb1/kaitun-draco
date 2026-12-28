@@ -130,9 +130,9 @@ def read_allowed_file(path: str, start_line: int = 1, end_line: int = 300, max_c
         content = base64.b64decode(data.get("content", "")).decode("utf-8")
     except (ValueError, UnicodeError) as exc:
         raise RuntimeError("Khong doc duoc tep UTF-8.") from exc
-    selected = "\\n".join(content.splitlines()[start_line - 1:end_line])
+    selected = "\n".join(content.splitlines()[start_line - 1:end_line])
     if len(selected) > max_chars:
-        return selected[:max_chars] + "\\n[Da cat bot; hay doc pham vi nho hon.]"
+        return selected[:max_chars] + "\n[Da cat bot; hay doc pham vi nho hon.]"
     return selected
 
 
