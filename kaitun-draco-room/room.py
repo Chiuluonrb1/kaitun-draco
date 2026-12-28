@@ -457,7 +457,7 @@ def save_text_file(arguments: str) -> str:
     if not lines:
         raise RuntimeError("Chưa có nội dung phù hợp để xuất TXT.")
 
-    body = ("\\n".join(lines).rstrip() + "\\n").encode("utf-8")
+    body = ("\n".join(lines).rstrip() + "\n").encode("utf-8")
     target = export_dir / (stem + ".txt")
     suffix = 1
     while True:
