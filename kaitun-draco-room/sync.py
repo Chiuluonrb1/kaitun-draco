@@ -40,7 +40,6 @@ ALLOW = (
     "ui_test.py",
     "github_bridge.py",
     "setup_github.py",
-    "tests/test_budget_and_ai.py",
 )
 SECRET_PATTERNS = (
     re.compile(rb"sk-[A-Za-z0-9_-]{20,}"),
