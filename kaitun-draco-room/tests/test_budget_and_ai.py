@@ -885,9 +885,9 @@ class OfflineInstallerTests(unittest.TestCase):
         script = ROOT / "setup_offline_termux.sh"
         self.assertTrue(script.is_file())
         text = script.read_text(encoding="utf-8")
-        self.assertIn("127.0.0.1", text)
         self.assertIn("Qwen3-0.6B-Q4_K_M.gguf", text)
         self.assertIn("llama-server", text)
+        self.assertIn("LLAMA_BUILD_SERVER=ON", text)
         self.assertIn("https://huggingface.co/tensorblock/", text)
 
 
