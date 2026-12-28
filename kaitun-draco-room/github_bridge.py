@@ -21,6 +21,8 @@ from typing import Mapping
 REPO = "Chiuluonrb1/kaitun-draco"
 BRANCH = "bridge/kaitun-draco-room"
 TOKEN_FILE = Path.home() / ".config" / "kaitun-draco-bridge" / "github_token"
+if not TOKEN_FILE.exists():
+    TOKEN_FILE = Path.home() / "kaitun-draco-bridge" / "config" / "github_token"
 PROJECT_PREFIX = "kaitun-draco-room/"
 ALLOWED_FILES = {
     "budget.py", "budget_v2.py", "room.py", "secrets_store.py",
