@@ -346,7 +346,7 @@ class VietnameseUnicodeAndChatDisplayTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             db_path = Path(temp) / "room.sqlite3"
             fake_room = Path(temp) / "room.py"
-            with patch.object(room, "__file__", str(fake_room)), \\
+            with patch.object(room, "__file__", str(fake_room)), \
                  patch.object(storage, "DB_PATH", db_path):
                 storage.initialize()
                 storage.save_message("YOU", decomposed)
