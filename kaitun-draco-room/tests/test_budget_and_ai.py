@@ -154,6 +154,29 @@ class BudgetMigrationTests(unittest.TestCase):
 
 
 class AIResponseParsingTests(unittest.TestCase):
+    def test_worker_calls_chatgpt_and_gemini_once_each(self):
+        import queue
+        import threading
+        import room
+        from unittest.mock import patch
+
+        original_queue = room.task_queue
+        original_stop = room.stop_event
+        room.task_queue = queue.Queue()
+        room.stop_event = threading.Event()
+        room.task_queue.put("Tin nhắn kiểm tra")
+        room.task_queue.put(None)
+        try:
+            with patch.object(room, "ask_chatgpt", return_value=("GPT OK", 0.01)) as gpt, \\
+                 patch.object(room, "ask_gemini", return_value=("Gemini OK", 0.02)) as gemini, \\
+                 patch.object(room, "add_message"):
+                room._ai_worker()
+                gpt.assert_called_once_with()
+                gemini.assert_called_once_with()
+        finally:
+            room.task_queue = original_queue
+            room.stop_event = original_stop
+
     def test_openai_responses_api_text_and_usage(self):
         import room
         text, input_tokens, output_tokens = room._extract_openai({
