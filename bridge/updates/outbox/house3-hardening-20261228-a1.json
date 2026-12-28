@@ -1,0 +1,12 @@
+{
+  "protocol": "kaitun-draco-bridge-update",
+  "version": 1,
+  "update_id": "house3-hardening-20261228-a1",
+  "result": "applied",
+  "target": "bridge.py",
+  "sha256": "b954c303d1408d8e1c15cd5a856b6073b90923452d1efa90892eb7cc78faa416",
+  "backup": "/data/data/com.termux/files/home/kaitun-draco-bridge/backups/bridge-updates/bridge.py.20261228T013903Z.bak",
+  "applied_at_utc": "2026-12-28T01:39:03.354733+00:00",
+  "syntax_check": "passed",
+  "live_game_scripts_modified": false
+}
