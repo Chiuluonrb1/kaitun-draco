@@ -514,6 +514,61 @@ class GitHubBridgeSafetyTests(unittest.TestCase):
                 "room.py": "TOKEN = 'github_pat_" + ("A" * 40) + "'\\n"
             })
 
+    def test_bridge_reader_returns_only_requested_lines(self):
+        import base64
+        import github_bridge
+
+        raw = "line one\\nline two\\nline three\\n".encode("utf-8")
+        with (
+            patch.object(github_bridge, "verify_connection", return_value="a" * 40),
+            patch.object(github_bridge, "_api", return_value={
+                "type": "file", "encoding": "base64",
+                "content": base64.b64encode(raw).decode("ascii"),
+            }),
+        ):
+            result = github_bridge.read_allowed_file("room.py", 2, 3)
+
+        self.assertEqual(result, "line two\\nline three")
+
+    def test_bridge_edit_rejects_ambiguous_old_context(self):
+        import github_bridge
+
+        with (
+            patch.object(github_bridge, "verify_connection", return_value="a" * 40),
+            patch.object(github_bridge, "_read_branch_snapshot", return_value={
+                "room.py": b"value = 1\\nvalue = 1\\n",
+            }),
+            patch.object(github_bridge, "commit_files") as commit,
+        ):
+            with self.assertRaisesRegex(ValueError, "dung mot lan"):
+                github_bridge.edit_and_commit(
+                    [{"path": "room.py", "old": "value = 1", "new": "value = 2"}],
+                    "test",
+                )
+        commit.assert_not_called()
+
+    def test_bridge_edit_commits_exact_replacement_against_expected_head(self):
+        import github_bridge
+
+        with (
+            patch.object(github_bridge, "verify_connection", return_value="b" * 40),
+            patch.object(github_bridge, "_read_branch_snapshot", return_value={
+                "room.py": b"value = 1\\n",
+            }),
+            patch.object(github_bridge, "commit_files", return_value="c" * 40) as commit,
+        ):
+            sha = github_bridge.edit_and_commit(
+                [{"path": "room.py", "old": "value = 1", "new": "value = 2"}],
+                "test exact edit",
+            )
+
+        self.assertEqual(sha, "c" * 40)
+        commit.assert_called_once_with(
+            {"room.py": "value = 2\\n"},
+            "test exact edit",
+            expected_head="b" * 40,
+        )
+
     def test_bridge_reader_rejects_invalid_line_ranges(self):
         import github_bridge
         with self.assertRaisesRegex(ValueError, "Pham vi doc file"):
