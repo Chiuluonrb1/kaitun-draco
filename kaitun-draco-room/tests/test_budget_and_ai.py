@@ -486,17 +486,13 @@ class GitHubBridgeSafetyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Pham vi doc file"):
             github_bridge.read_allowed_file("room.py", 1, 1000)
 
-    def test_bridge_edit_rejects_ambiguous_old_text_before_network(self):
+    def test_bridge_edit_rejects_unlisted_path_before_network(self):
         import github_bridge
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            (root / "tests").mkdir()
-            (root / "room.py").write_text("x = 1\\nx = 1\\n", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "khong duoc phep|old"):
-                github_bridge.edit_and_commit(
-                    [{"path": "room.py", "old": "x = 1", "new": "x = 2"}],
-                    "test",
-                )
+        with self.assertRaisesRegex(ValueError, "ngoai danh sach"):
+            github_bridge.edit_and_commit(
+                [{"path": "../main/README.md", "old": "x", "new": "y"}],
+                "test",
+            )
 
     def test_bridge_reader_rejects_unlisted_paths_before_network(self):
         import github_bridge
@@ -519,18 +515,18 @@ class GitHubBridgeSafetyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / "tests").mkdir()
-            (root / "budget.py").write_text("VALUE = 'local-stale'\\n", encoding="utf-8")
+            (root / "budget.py").write_text("VALUE = 'local-stale'\n", encoding="utf-8")
             candidate_test = (
-                "import unittest\\nimport budget\\n"
-                "class SnapshotTests(unittest.TestCase):\\n"
-                "    def test_remote_snapshot(self):\\n"
-                "        self.assertEqual(budget.VALUE, 'remote-base')\\n"
+                "import unittest\nimport budget\n"
+                "class SnapshotTests(unittest.TestCase):\n"
+                "    def test_remote_snapshot(self):\n"
+                "        self.assertEqual(budget.VALUE, 'remote-base')\n"
             )
             github_bridge.run_candidate_checks(
                 {},
                 project_root=root,
                 source_files={
-                    "budget.py": b"VALUE = 'remote-base'\\n",
+                    "budget.py": b"VALUE = 'remote-base'\n",
                     "tests/test_budget_and_ai.py": candidate_test.encode("utf-8"),
                 },
             )

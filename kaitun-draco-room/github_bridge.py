@@ -240,6 +240,15 @@ def edit_and_commit(edits: list[dict[str, str]], message: str) -> str:
     """Apply exact, unique text replacements to branch files and safely commit."""
     if not isinstance(edits, list) or not edits or len(edits) > 12:
         raise ValueError("Danh sach edit phai co tu 1 den 12 muc.")
+    for edit in edits:
+        if not isinstance(edit, dict) or set(edit) != {"path", "old", "new"}:
+            raise ValueError("Moi edit can path, old va new.")
+        if not isinstance(edit.get("path"), str) or edit["path"] not in ALLOWED_FILES:
+            raise ValueError("Tu choi edit file ngoai danh sach cho phep.")
+        if not isinstance(edit.get("old"), str) or not edit["old"] or not isinstance(edit.get("new"), str):
+            raise ValueError("Noi dung edit khong hop le.")
+        if len(edit["old"].encode("utf-8")) > 16000 or len(edit["new"].encode("utf-8")) > 16000:
+            raise ValueError("Moi doan edit khong duoc vuot 16 KB.")
     head = verify_connection()
     snapshot = _read_branch_snapshot(head)
     changed: dict[str, str] = {}
