@@ -608,8 +608,17 @@ def handle_command(command: str) -> bool:
     if value == "/help":
         add_message(
             "SYSTEM",
-            "Lệnh: /help, /budget, /status, /keys, /count, /history, /setup, /save, /exit. "
+            "Lệnh: /help, /input, /budget, /status, /keys, /count, /history, /setup, /save, /exit. "
             "Tin nhắn thường sẽ được gửi lần lượt cho ChatGPT rồi Gemini."
+        )
+        return True
+    if value == "/input":
+        add_message(
+            "SYSTEM",
+            "Nhập tiếng Việt Telex: vuốt thanh phím phụ (extra keys) của Termux sang trái để mở Text Input View. "
+            "Đây là ô nhập văn bản Android riêng; gõ tiếng Việt có dấu trong ô đó rồi dùng nút gửi/chèn của nó "
+            "để dán nguyên văn vào dòng chat. Sau đó nhấn Enter trong AI Room để gửi. "
+            "Không cần đổi ee thành ê thủ công. Nếu không thấy thanh phím phụ, bật Extra keys trong cài đặt Termux."
         )
         return True
     if value == "/budget":
