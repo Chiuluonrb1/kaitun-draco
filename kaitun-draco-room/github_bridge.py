@@ -105,9 +105,9 @@ def validate_patch(files: Mapping[str, str]) -> dict[str, bytes]:
         clean[PROJECT_PREFIX + name] = raw
     return clean
 
-def run_offline_checks() -> None:
+def run_offline_checks(project_root: Path | None = None) -> None:
     """Compile project Python files and run the offline unittest suite."""
-    root = Path(__file__).resolve().parent
+    root = Path(project_root) if project_root is not None else Path(__file__).resolve().parent
     py_files = sorted(root.glob("*.py"))
     subprocess.run(
         [os.environ.get("PYTHON", "python"), "-m", "py_compile",
@@ -120,12 +120,45 @@ def run_offline_checks() -> None:
         cwd=root, check=True, timeout=180,
     )
 
+def run_candidate_checks(
+    clean: Mapping[str, bytes], project_root: Path | None = None
+) -> None:
+    """Test the exact candidate patch in an isolated, source-only workspace.
+
+    Only allowlisted source and test files are copied. Runtime data, databases,
+    credentials, exports, logs, and local configuration are never copied.
+    """
+    source_root = Path(project_root) if project_root is not None else Path(__file__).resolve().parent
+    with tempfile.TemporaryDirectory(prefix="kaitun-draco-candidate-") as temporary:
+        candidate_root = Path(temporary)
+        for relative in sorted(ALLOWED_FILES):
+            source = source_root / relative
+            if source.is_symlink() or not source.is_file():
+                continue
+            destination = candidate_root / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(source.read_bytes())
+
+        for repository_path, raw in clean.items():
+            if not repository_path.startswith(PROJECT_PREFIX):
+                raise ValueError("Candidate path ngoai project prefix.")
+            relative = repository_path[len(PROJECT_PREFIX):]
+            if relative not in ALLOWED_FILES:
+                raise ValueError("Candidate path ngoai danh sach cho phep.")
+            destination = candidate_root / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(raw)
+
+        if not (candidate_root / "tests").is_dir():
+            raise RuntimeError("Candidate khong co thu muc tests.")
+        run_offline_checks(candidate_root)
+
 def commit_files(files: Mapping[str, str], message: str) -> str:
     """Test, then atomically commit an allowlisted patch to the fixed branch."""
     if not isinstance(message, str) or not message.strip() or len(message) > 120:
         raise ValueError("Commit message rong hoac qua dai.")
     clean = validate_patch(files)
-    run_offline_checks()
+    run_candidate_checks(clean)
 
     # Read the current head immediately before building the commit.
     head = verify_connection()

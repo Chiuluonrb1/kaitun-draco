@@ -473,3 +473,28 @@ class GitHubBridgeSafetyTests(unittest.TestCase):
 
         with self.assertRaises(SyntaxError):
             github_bridge.validate_patch({"room.py": "def broken(:\n"})
+
+    def test_candidate_checks_overlay_candidate_source_and_tests(self):
+        import github_bridge
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "tests").mkdir()
+            (root / "budget.py").write_text("VALUE = 'old'\\n", encoding="utf-8")
+            (root / "tests" / "test_candidate.py").write_text(
+                "import unittest\\nimport budget\\n"
+                "class CandidateTests(unittest.TestCase):\\n"
+                "    def test_candidate_version(self):\\n"
+                "        self.assertEqual(budget.VALUE, 'old')\\n",
+                encoding="utf-8",
+            )
+            candidate_test = (
+                "import unittest\\nimport budget\\n"
+                "class CandidateTests(unittest.TestCase):\\n"
+                "    def test_candidate_version(self):\\n"
+                "        self.assertEqual(budget.VALUE, 'candidate')\\n"
+            )
+            github_bridge.run_candidate_checks({
+                "kaitun-draco-room/budget.py": b"VALUE = 'candidate'\\n",
+                "kaitun-draco-room/tests/test_candidate.py": candidate_test.encode("utf-8"),
+            }, project_root=root)
