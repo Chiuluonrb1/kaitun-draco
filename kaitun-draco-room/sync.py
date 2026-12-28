@@ -232,7 +232,10 @@ def pull():
             continue
         writes.append((name, raw, remote_sha))
     if conflicts:
-        raise RuntimeError("XUNG DOT, khong ghi de file: " + ", ".join(conflicts))
+        print(
+            "CAN DOI CHIEU THU CONG, tam bo qua file local de tranh ghi de: "
+            + ", ".join(conflicts)
+        )
     for name, raw, remote_sha in writes:
         path = ROOT / name
         if not path.exists() or path.read_bytes() != raw:
