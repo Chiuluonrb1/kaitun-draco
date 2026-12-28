@@ -63,7 +63,7 @@ def save_token(token: str) -> None:
     try:
         os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            stream.write(token + "\\n")
+            stream.write(token + "\n")
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temp_name, TOKEN_FILE)

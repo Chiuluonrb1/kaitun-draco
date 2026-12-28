@@ -481,10 +481,19 @@ class GitHubBridgeSafetyTests(unittest.TestCase):
 
     def test_setup_github_atomic_save_uses_private_permissions(self):
         import setup_github
-        import inspect
-        source = inspect.getsource(setup_github.save_token)
-        self.assertIn("os.fchmod(fd, 0o600)", source)
-        self.assertIn("os.replace(temp_name, TOKEN_FILE)", source)
+        import stat
+
+        previous = setup_github.TOKEN_FILE
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                setup_github.TOKEN_FILE = Path(temp) / ".config" / "github_token"
+                token = "github_pat_" + ("A" * 40)
+                setup_github.save_token(token)
+                self.assertEqual(setup_github.TOKEN_FILE.read_text(encoding="utf-8"), token + "\n")
+                mode = stat.S_IMODE(setup_github.TOKEN_FILE.stat().st_mode)
+                self.assertEqual(mode, 0o600)
+        finally:
+            setup_github.TOKEN_FILE = previous
 
     def test_bridge_rejects_fine_grained_token_in_patch(self):
         import github_bridge
