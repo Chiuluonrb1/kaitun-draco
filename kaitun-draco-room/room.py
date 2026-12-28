@@ -405,9 +405,10 @@ def _ai_worker() -> None:
                     break
                 try:
                     answer, cost = ask_provider(provider)
+                    add_message(sender, answer)
                     add_message(
-                        sender,
-                        answer + f"\n[Chi phí ước tính: {cost:,.4f}đ]"
+                        "SYSTEM",
+                        f"Chi phí ghi nhận {display_name(sender)}: {cost:,.4f}đ."
                     )
                 except Exception as exc:
                     add_message(
@@ -474,14 +475,21 @@ def send_message() -> None:
     value = chat_box.text.strip()
     if not value:
         return
-    chat_box.text = ""
 
     if value.startswith("/") and handle_command(value):
+        chat_box.text = ""
         return
     if len(value) > 6000:
         add_message("SYSTEM", "Tin nhắn quá dài. Giới hạn hiện tại là 6.000 ký tự.")
         return
+    if task_queue.unfinished_tasks > 0:
+        add_message(
+            "SYSTEM",
+            "Đợi ChatGPT và Gemini trả lời xong rồi gửi tin tiếp theo nhé."
+        )
+        return
 
+    chat_box.text = ""
     add_message("YOU", value)
     task_queue.put(value)
     add_message("SYSTEM", "Đã nhận tin. ChatGPT và Gemini đang lần lượt phản hồi...")
