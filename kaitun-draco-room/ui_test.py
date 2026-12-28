@@ -23,7 +23,7 @@ def render_messages():
     for sender, content, now in messages[-100:]:
         result.append(("", f"[{now}] "))
         if sender == "YOU":
-            result.append(("class:you", "YOU"))
+            result.append(("class:you", "Đại ca có việc cần nhờ"))
         elif sender == "GPT":
             result.append(("class:gpt", "GPT"))
         elif sender == "GEMINI":
@@ -36,7 +36,7 @@ def render_messages():
 kb = KeyBindings()
 chat_box = TextArea(
     height=3,
-    prompt="Mày: ",
+    prompt="Đại ca: ",
     multiline=True,
     wrap_lines=True,
 )
@@ -74,7 +74,7 @@ def send_message():
     if value.lower() == "/help":
         add_message(
             "SYSTEM",
-            "Đây là giao diện thử. GPT/Gemini chưa được kết nối API."
+            "Đây là giao diện thử độc lập, không gọi API."
         )
     elif value.lower() == "/exit":
         app.exit()
