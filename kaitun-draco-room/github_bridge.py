@@ -156,3 +156,15 @@ def commit_files(files: Mapping[str, str], message: str) -> str:
     if result.get("object", {}).get("sha") != commit["sha"]:
         raise RuntimeError("GitHub chua xac nhan cap nhat nhanh.")
     return commit["sha"]
+
+if __name__ == "__main__":
+    try:
+        head = verify_connection()
+        print("GitHub: KET NOI THANH CONG")
+        print("Repository:", REPO)
+        print("Branch:", BRANCH)
+        print("Head:", head)
+        print("Chua sua file va chua tao commit.")
+    except Exception as exc:
+        print("GitHub: CHUA KET NOI DUOC:", exc)
+        raise SystemExit(1)
