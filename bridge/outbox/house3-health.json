@@ -1,8 +1,8 @@
 {
   "protocol": "kaitun-draco-house3-health",
   "version": 1,
-  "checked_at_utc": "2026-12-28T02:03:31.278734+00:00",
-  "scan_started_at_utc": "2026-12-28T02:03:29.015095+00:00",
+  "checked_at_utc": "2026-12-28T02:16:37.313472+00:00",
+  "scan_started_at_utc": "2026-12-28T02:16:34.694224+00:00",
   "scan_result": "passed",
   "watch_mode": true,
   "poll_seconds": 60,
