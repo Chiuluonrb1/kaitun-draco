@@ -35,6 +35,9 @@ SECRET_PATTERNS = (
     re.compile(r"AIza[0-9A-Za-z_-]{30,}"),
     re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"),
     re.compile(r"github_pat_[A-Za-z0-9_]{20,}"),
+    re.compile(r"xox[baprs]-[A-Za-z0-9-]{10,}"),
+    re.compile(r"AKIA[0-9A-Z]{16}"),
+    re.compile(r"-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----"),
 )
 
 def read_token() -> str:
@@ -273,6 +276,8 @@ def commit_files(files: Mapping[str, str], message: str, expected_head: str | No
     """Test the patch against the live branch snapshot, then commit to that branch only."""
     if not isinstance(message, str) or not message.strip() or len(message) > 120:
         raise ValueError("Commit message rong hoac qua dai.")
+    if any(pattern.search(message) for pattern in SECRET_PATTERNS):
+        raise ValueError("Phat hien chuoi giong secret trong commit message.")
     clean = validate_patch(files)
     head = verify_connection()
     if expected_head is not None and head != expected_head:

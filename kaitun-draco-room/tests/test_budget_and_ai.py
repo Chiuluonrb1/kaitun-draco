@@ -496,6 +496,17 @@ class GitHubBridgeSafetyTests(unittest.TestCase):
         finally:
             setup_github.TOKEN_FILE = previous
 
+    def test_bridge_rejects_private_key_and_slack_tokens(self):
+        import github_bridge
+        with self.assertRaisesRegex(ValueError, "secret"):
+            github_bridge.validate_patch({
+                "room.py": "KEY = 'xoxb-" + ("A" * 20) + "'\\n"
+            })
+        with self.assertRaisesRegex(ValueError, "secret"):
+            github_bridge.validate_patch({
+                "room.py": "-----BEGIN PRIVATE KEY-----\\n"
+            })
+
     def test_bridge_rejects_fine_grained_token_in_patch(self):
         import github_bridge
         with self.assertRaisesRegex(ValueError, "secret"):
