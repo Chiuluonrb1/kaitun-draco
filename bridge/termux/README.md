@@ -23,7 +23,7 @@ The versioned connector source is `bridge/termux/bridge.py` on this bridge branc
 
 Run the built-in tests without network access or candidate execution:
 
-`python -m unittest discover -s ~/kaitun-draco-bridge-source/bridge/termux -p 'test_*.py' -v`
+`python -m unittest discover -s bridge/termux -p 'test_*.py' -v` (from the repository checkout root)
 
 The repository CI workflow also compiles the House 3 Python sources and runs these regression tests when GitHub Actions is enabled for the bridge branch.
 
