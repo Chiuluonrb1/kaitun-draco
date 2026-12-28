@@ -1,4 +1,5 @@
 import sqlite3
+import unicodedata
 from pathlib import Path
 from datetime import datetime, timezone
 
@@ -47,7 +48,7 @@ def initialize():
 
 def save_message(sender, content):
     sender = str(sender).strip().upper()
-    content = str(content)
+    content = unicodedata.normalize("NFC", str(content))
 
     if not sender:
         raise ValueError("Sender không được để trống")
@@ -85,7 +86,10 @@ def get_history(limit=None):
             """, (limit,)).fetchall()
             rows = list(reversed(rows))
 
-    return [dict(row) for row in rows]
+    result = [dict(row) for row in rows]
+    for item in result:
+        item["content"] = unicodedata.normalize("NFC", str(item["content"]))
+    return result
 
 
 def count_messages():
