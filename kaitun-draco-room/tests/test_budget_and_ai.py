@@ -518,7 +518,7 @@ class GitHubBridgeSafetyTests(unittest.TestCase):
         import base64
         import github_bridge
 
-        raw = "line one\\nline two\\nline three\\n".encode("utf-8")
+        raw = "line one\nline two\nline three\n".encode("utf-8")
         with (
             patch.object(github_bridge, "verify_connection", return_value="a" * 40),
             patch.object(github_bridge, "_api", return_value={
@@ -528,7 +528,7 @@ class GitHubBridgeSafetyTests(unittest.TestCase):
         ):
             result = github_bridge.read_allowed_file("room.py", 2, 3)
 
-        self.assertEqual(result, "line two\\nline three")
+        self.assertEqual(result, "line two\nline three")
 
     def test_bridge_edit_rejects_ambiguous_old_context(self):
         import github_bridge
@@ -536,7 +536,7 @@ class GitHubBridgeSafetyTests(unittest.TestCase):
         with (
             patch.object(github_bridge, "verify_connection", return_value="a" * 40),
             patch.object(github_bridge, "_read_branch_snapshot", return_value={
-                "room.py": b"value = 1\\nvalue = 1\\n",
+                "room.py": b"value = 1\nvalue = 1\n",
             }),
             patch.object(github_bridge, "commit_files") as commit,
         ):
@@ -553,7 +553,7 @@ class GitHubBridgeSafetyTests(unittest.TestCase):
         with (
             patch.object(github_bridge, "verify_connection", return_value="b" * 40),
             patch.object(github_bridge, "_read_branch_snapshot", return_value={
-                "room.py": b"value = 1\\n",
+                "room.py": b"value = 1\n",
             }),
             patch.object(github_bridge, "commit_files", return_value="c" * 40) as commit,
         ):
@@ -564,7 +564,7 @@ class GitHubBridgeSafetyTests(unittest.TestCase):
 
         self.assertEqual(sha, "c" * 40)
         commit.assert_called_once_with(
-            {"room.py": "value = 2\\n"},
+            {"room.py": "value = 2\n"},
             "test exact edit",
             expected_head="b" * 40,
         )
