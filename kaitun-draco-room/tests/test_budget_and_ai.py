@@ -474,6 +474,18 @@ class GitHubBridgeSafetyTests(unittest.TestCase):
         with self.assertRaises(SyntaxError):
             github_bridge.validate_patch({"room.py": "def broken(:\n"})
 
+    def test_setup_github_requires_fine_grained_token_prefix(self):
+        import setup_github
+        with self.assertRaisesRegex(ValueError, "github_pat_"):
+            setup_github.validate_token("ghp_" + ("A" * 40))
+
+    def test_setup_github_atomic_save_uses_private_permissions(self):
+        import setup_github
+        import inspect
+        source = inspect.getsource(setup_github.save_token)
+        self.assertIn("os.fchmod(fd, 0o600)", source)
+        self.assertIn("os.replace(temp_name, TOKEN_FILE)", source)
+
     def test_bridge_rejects_fine_grained_token_in_patch(self):
         import github_bridge
         with self.assertRaisesRegex(ValueError, "secret"):
