@@ -35,7 +35,7 @@ def validate_token(token: str) -> str:
     urls = (
         "https://api.github.com/repos/" + REPO,
         "https://api.github.com/repos/" + REPO + "/branches/"
-        + urllib.parse.quote(BRANCH, safe="/"),
+        + urllib.parse.quote(BRANCH, safe=""),
     )
     for url in urls:
         request = urllib.request.Request(url, headers=headers)
