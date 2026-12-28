@@ -282,8 +282,9 @@ def configure_price(
     if exchange_rate <= 0:
         raise ValueError("Tỷ giá phải lớn hơn 0")
 
-    with connect() as conn:
-        columns = _columns(conn, "api_prices")
+    columns_conn = connect()
+    try:
+        columns = _columns(columns_conn, "api_prices")
         names = [
             "provider", "model", "input_usd_per_million",
             "output_usd_per_million", "usd_to_vnd"
@@ -313,8 +314,9 @@ def configure_price(
             "ON CONFLICT(provider, model) DO UPDATE SET "
             + ", ".join(updates)
         )
-        with connect() as write_conn:
-            write_conn.execute(sql, values)
+        columns_conn.execute(sql, values)
+    finally:
+        columns_conn.close()
 
 
 def _cost_from_prices(
@@ -642,6 +644,33 @@ def cancel_reservation(reservation_id):
             WHERE reservation_id = ?
         """, (_now(), reservation_id))
 
+    return True
+
+
+def release_rejected_call(reservation_id, http_status):
+    """Release a reservation only for an explicit provider-side HTTP rejection."""
+    if isinstance(http_status, bool) or not isinstance(http_status, int):
+        raise ValueError("HTTP status không hợp lệ")
+    if http_status not in (400, 401, 403, 404, 413, 422, 429):
+        raise ValueError("Chỉ được giải phóng khi nhà cung cấp trả lỗi từ chối rõ ràng")
+
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("""
+            SELECT state FROM api_reservations WHERE reservation_id = ?
+        """, (reservation_id,)).fetchone()
+        if row is None:
+            return False
+        if row["state"] not in ("submitted", "unknown"):
+            raise RuntimeError("Phiếu không ở trạng thái có thể giải phóng")
+        conn.execute("""
+            DELETE FROM api_reservations WHERE reservation_id = ?
+        """, (reservation_id,))
+        conn.execute("""
+            UPDATE api_call_ledger
+            SET state = 'rejected', updated_at = ?
+            WHERE reservation_id = ?
+        """, (_now(), reservation_id))
     return True
 
 
