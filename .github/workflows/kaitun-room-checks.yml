@@ -1,0 +1,37 @@
+name: Kaitun Draco AI Room checks
+
+on:
+  push:
+    branches:
+      - bridge/kaitun-draco-room
+  pull_request:
+    branches:
+      - bridge/kaitun-draco-room
+
+permissions:
+  contents: read
+
+jobs:
+  python-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install terminal UI dependency
+        run: python -m pip install "prompt_toolkit>=3.0,<4"
+      - name: Compile AI Room source
+        run: |
+          python -m py_compile \
+            kaitun-draco-room/room.py \
+            kaitun-draco-room/storage.py \
+            kaitun-draco-room/budget.py \
+            kaitun-draco-room/budget_v2.py \
+            kaitun-draco-room/secrets_store.py \
+            kaitun-draco-room/setup_keys.py \
+            kaitun-draco-room/ui_test.py
+      - name: Run offline regression tests
+        run: python -m unittest discover -s kaitun-draco-room/tests -v
