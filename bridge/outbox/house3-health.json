@@ -1,8 +1,8 @@
 {
   "protocol": "kaitun-draco-house3-health",
   "version": 1,
-  "checked_at_utc": "2026-12-28T01:13:26.799489+00:00",
-  "scan_started_at_utc": "2026-12-28T01:13:20.913447+00:00",
+  "checked_at_utc": "2026-12-28T01:39:51.405810+00:00",
+  "scan_started_at_utc": "2026-12-28T01:39:45.888522+00:00",
   "scan_result": "passed",
   "watch_mode": false,
   "poll_seconds": null,
@@ -15,11 +15,12 @@
   "checks": [
     "protocol_valid",
     "inbox_read",
-    "proposal_processing_completed"
+    "proposal_processing_completed",
+    "proposal_results_evaluated"
   ],
   "error": null,
   "python_version": "3.14.11",
-  "runner_blob_sha": "dacf45d0624c0d0e592400b5d6d27817c8f26ff2",
+  "runner_blob_sha": "b75915321344680e6e658909d9333f675bf5ee7e",
   "execution_performed": false,
   "main_modified": false,
   "live_script_modified": false
