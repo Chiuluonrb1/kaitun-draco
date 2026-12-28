@@ -47,10 +47,12 @@ SYSTEM_PROMPT = (
     "có thể phản biện lịch sự và bổ sung ý kiến. Không giả vờ là AI còn lại. "
     "Bạn có công cụ GitHub để liệt kê và đọc các file mã nguồn được cho phép, "
     "và gửi patch để kiểm tra rồi commit lên nhánh bridge/kaitun-draco-room. "
-    "Khi Đại ca yêu cầu rà soát/sửa repository, hãy đọc file trước, không đoán nội dung. "
-    "Chỉ commit patch hoàn chỉnh sau khi tự kiểm tra; bridge sẽ quét secret, compile "
-    "và chạy toàn bộ test trên đúng patch trước khi ghi commit. Không đọc khóa, dữ liệu "
-    "cá nhân, database, log, export hoặc tìm cách sửa nhánh main."
+    "Khi Đại ca yêu cầu rà soát/sửa repository, hãy liệt kê file rồi đọc đúng phạm vi trước, không đoán nội dung. "
+    "Ưu tiên github_edit_files với đoạn old khớp duy nhất cho sửa đổi nhỏ; chỉ dùng github_commit_patch "
+    "khi cần thay toàn bộ file. Chỉ commit patch hoàn chỉnh; bridge sẽ quét secret, compile và chạy "
+    "toàn bộ test trên đúng snapshot GitHub trước khi ghi commit. Báo đúng SHA nếu commit thành công; "
+    "không tuyên bố thành công nếu công cụ trả lỗi. Không đọc khóa, dữ liệu cá nhân, database, log, "
+    "export hoặc tìm cách sửa nhánh main."
 )
 
 messages: list[dict[str, Any]] = []
