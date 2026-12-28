@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import argparse, base64, fcntl, hashlib, json, logging, os, pathlib, re, shutil, subprocess, sys, tempfile, time
+import argparse, base64, fcntl, hashlib, json, logging, logging.handlers, os, pathlib, re, shutil, subprocess, sys, tempfile, time
 import urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
 
@@ -17,6 +17,9 @@ ALLOW = {"chiuluonrb.kaitun-draco.lua", "hrb_payload.bin.lua"}
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 MAX_META = 65536
 MAX_SOURCE = 900000
+MAX_INBOX_ITEMS = 50
+LOG_MAX_BYTES = 1_000_000
+LOG_BACKUPS = 3
 POLL = 60
 
 class BridgeError(Exception):
@@ -35,25 +38,41 @@ def runner_blob_sha():
     header = b"blob " + str(len(raw)).encode("ascii") + b"\0"
     return hashlib.sha1(header + raw).hexdigest()
 
+def ensure_local_dir(path, base):
+    path = pathlib.Path(path)
+    base = pathlib.Path(base)
+    if base.is_symlink():
+        raise BridgeError("Unsafe symbolic-link base directory")
+    base = base.resolve()
+    try:
+        relative = path.relative_to(base)
+    except ValueError:
+        raise BridgeError("Local directory escaped its allowed root") from None
+    current = base
+    for part in relative.parts:
+        current = current / part
+        if current.is_symlink():
+            raise BridgeError("Refusing symlink in local directory path")
+        if current.exists():
+            if not current.is_dir():
+                raise BridgeError("Local path component is not a directory")
+        else:
+            current.mkdir()
+        if not current.resolve().is_relative_to(base):
+            raise BridgeError("Local directory escaped its allowed root")
+    return current
+
 def atomic_local_write(path, raw, base, mode=0o600):
     path = pathlib.Path(path)
-    base = pathlib.Path(base).resolve()
+    base = pathlib.Path(base)
+    if base.is_symlink():
+        raise BridgeError("Unsafe symbolic-link write root")
+    base = base.resolve()
     try:
-        relative_parent = path.parent.relative_to(base)
+        path.parent.relative_to(base)
     except ValueError:
         raise BridgeError("Local write path escaped its allowed root") from None
-    parent = base
-    for part in relative_parent.parts:
-        parent = parent / part
-        if parent.is_symlink():
-            raise BridgeError("Refusing symlink in local write path")
-        if parent.exists():
-            if not parent.is_dir():
-                raise BridgeError("Local write parent is not a directory")
-        else:
-            parent.mkdir()
-        if not parent.resolve().is_relative_to(base):
-            raise BridgeError("Local write path escaped its allowed root")
+    parent = ensure_local_dir(path.parent, base)
     if path.is_symlink() or (path.exists() and not path.is_file()):
         raise BridgeError("Refusing unsafe local write target")
     fd, temporary = tempfile.mkstemp(prefix="." + path.name + ".", suffix=".tmp", dir=str(parent))
@@ -64,6 +83,14 @@ def atomic_local_write(path, raw, base, mode=0o600):
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, path)
+        try:
+            dir_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        except OSError:
+            pass
     except Exception:
         try:
             os.close(fd)
@@ -76,10 +103,10 @@ def atomic_local_write(path, raw, base, mode=0o600):
         raise
 
 def setup():
-    for p in (ROOT, ROOT / "config", STAGE, REPORTS, LOGS):
-        p.mkdir(parents=True, exist_ok=True)
-        if p.is_symlink():
-            raise BridgeError("Unsafe symbolic-link directory")
+    home = pathlib.Path.home()
+    ensure_local_dir(ROOT, home)
+    for p in (ROOT / "config", STAGE, REPORTS, LOGS):
+        ensure_local_dir(p, ROOT)
     if not TOKEN.is_file() or TOKEN.is_symlink() or not TOKEN.read_text().strip():
         raise BridgeError("Token file missing, unsafe, or empty")
     if TOKEN.stat().st_mode & 0o077:
@@ -89,8 +116,11 @@ def setup():
         raise BridgeError("Unsafe local log path")
     if LOCK.is_symlink() or (LOCK.exists() and not LOCK.is_file()):
         raise BridgeError("Unsafe local runner lock path")
+    handler = logging.handlers.RotatingFileHandler(
+        str(log_path), maxBytes=LOG_MAX_BYTES, backupCount=LOG_BACKUPS, encoding="utf-8"
+    )
     logging.basicConfig(
-        filename=str(log_path),
+        handlers=[handler],
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s"
     )
@@ -120,22 +150,33 @@ def cpath(path, ref):
     return f"/repos/{REPO}/contents/{urllib.parse.quote(path, safe='/')}?{urllib.parse.urlencode({'ref': ref})}"
 
 def decode_file(data, limit):
-    if data.get("type") != "file" or data.get("size", limit + 1) > limit:
-        raise BridgeError("Remote item is not an allowed-size regular file")
+    if not isinstance(data, dict) or data.get("type") != "file":
+        raise BridgeError("Remote item is not a regular file")
+    size = data.get("size")
+    if isinstance(size, bool) or not isinstance(size, int) or size < 1 or size > limit:
+        raise BridgeError("Remote file has an invalid or oversized declared length")
+    encoded = data.get("content")
+    if not isinstance(encoded, str):
+        raise BridgeError("Remote file content is missing")
+    compact = "".join(encoded.split())
     try:
-        raw = base64.b64decode(data.get("content", ""), validate=False)
+        raw = base64.b64decode(compact, validate=True)
     except Exception:
         raise BridgeError("Invalid remote Base64") from None
-    if not raw or len(raw) > limit:
-        raise BridgeError("Empty or oversized remote file")
+    if not raw or len(raw) != size:
+        raise BridgeError("Remote file length does not match its metadata")
     return raw
 
 def branch_sha(branch):
     ref = urllib.parse.quote(branch, safe="")
-    d = api(f"/repos/{REPO}/git/ref/heads/{ref}")
-    if d.get("ref") != "refs/heads/" + branch:
+    data = api(f"/repos/{REPO}/git/ref/heads/{ref}")
+    if not isinstance(data, dict) or data.get("ref") != "refs/heads/" + branch:
         raise BridgeError("Branch reference mismatch")
-    return d["object"]["sha"]
+    obj = data.get("object")
+    sha = obj.get("sha") if isinstance(obj, dict) else None
+    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise BridgeError("Branch commit SHA is invalid")
+    return sha
 
 def safe_write(path, raw, base):
     atomic_local_write(path, raw, base)
@@ -182,10 +223,25 @@ def state_load():
     if not STATE.is_file():
         raise BridgeError("Local state path is not a regular file")
     try:
-        d = json.loads(STATE.read_text(encoding="utf-8"))
-        if not isinstance(d, dict) or not isinstance(d.get("processed"), dict):
+        data = json.loads(STATE.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or not isinstance(data.get("processed"), dict):
             raise ValueError
-        return d
+        for pid, item in data["processed"].items():
+            if not isinstance(pid, str) or not ID_RE.fullmatch(pid) or not isinstance(item, dict):
+                raise ValueError
+            if item.get("result") not in {"passed", "failed", "blocked"}:
+                raise ValueError
+            source_commit = item.get("source_commit")
+            if source_commit is not None and (
+                not isinstance(source_commit, str) or not re.fullmatch(r"[0-9a-f]{40}", source_commit)
+            ):
+                raise ValueError
+            manifest_sha = item.get("manifest_blob_sha")
+            if manifest_sha is not None and (
+                not isinstance(manifest_sha, str) or not re.fullmatch(r"[0-9a-f]{40}", manifest_sha)
+            ):
+                raise ValueError
+        return data
     except Exception:
         raise BridgeError("Local state file is invalid; preserve it for inspection") from None
 
@@ -219,33 +275,47 @@ def report_upload(report):
     return path
 
 def manifest_for(pid):
-    raw = decode_file(api(cpath(f"bridge/inbox/{pid}/proposal.json", BRANCH)), MAX_META)
+    remote = api(cpath(f"bridge/inbox/{pid}/proposal.json", BRANCH))
+    raw = decode_file(remote, MAX_META)
+    manifest_sha = remote.get("sha")
+    if not isinstance(manifest_sha, str) or not re.fullmatch(r"[0-9a-f]{40}", manifest_sha):
+        raise BridgeError("Manifest blob SHA is invalid")
     try:
-        m = json.loads(raw.decode("utf-8"))
+        manifest = json.loads(raw.decode("utf-8"))
     except Exception:
         raise BridgeError("Manifest is not valid UTF-8 JSON") from None
     required = {
         "protocol", "version", "proposal_id", "created_at_utc",
         "source_branch", "target_files", "change_summary"
     }
-    if not isinstance(m, dict) or not required.issubset(m):
+    if not isinstance(manifest, dict) or not required.issubset(manifest):
         raise BridgeError("Manifest fields missing")
-    if not isinstance(m.get("proposal_id"), str) or not ID_RE.fullmatch(m["proposal_id"]) or m["proposal_id"] != pid:
+    if not isinstance(manifest.get("proposal_id"), str) or not ID_RE.fullmatch(manifest["proposal_id"]) or manifest["proposal_id"] != pid:
         raise BridgeError("Proposal ID invalid or does not match folder")
-    if m.get("protocol") != "kaitun-draco-bridge" or m.get("version") != 1:
+    if manifest.get("protocol") != "kaitun-draco-bridge" or manifest.get("version") != 1:
         raise BridgeError("Manifest protocol mismatch")
-    if m.get("source_branch") != "bridge/proposals/" + pid:
+    if manifest.get("source_branch") != "bridge/proposals/" + pid:
         raise BridgeError("Source branch mismatch")
-    targets = m.get("target_files")
-    if not isinstance(targets, list) or not targets or len(targets) > len(ALLOW) or any(x not in ALLOW for x in targets) or len(set(targets)) != len(targets):
+    targets = manifest.get("target_files")
+    if (
+        not isinstance(targets, list) or not targets or len(targets) > len(ALLOW)
+        or any(not isinstance(item, str) or item not in ALLOW for item in targets)
+        or len(set(targets)) != len(targets)
+    ):
         raise BridgeError("Target paths invalid or not allowlisted")
-    if not isinstance(m.get("change_summary"), str) or not m["change_summary"].strip() or len(m["change_summary"]) > 1000:
+    summary = manifest.get("change_summary")
+    if not isinstance(summary, str) or not summary.strip() or len(summary) > 1000:
         raise BridgeError("Change summary invalid")
+    timestamp = manifest.get("created_at_utc")
+    if not isinstance(timestamp, str):
+        raise BridgeError("Timestamp must be an ISO-8601 UTC string")
     try:
-        datetime.fromisoformat(m["created_at_utc"].replace("Z", "+00:00"))
-    except Exception:
+        parsed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+    except ValueError:
         raise BridgeError("Timestamp is not ISO-8601") from None
-    return m
+    if parsed.tzinfo is None or parsed.utcoffset() is None or parsed.utcoffset().total_seconds() != 0:
+        raise BridgeError("Timestamp must include a UTC timezone")
+    return manifest, manifest_sha
 
 def static_check(files):
     compiler = shutil.which("luau-compile")
@@ -264,7 +334,7 @@ def static_check(files):
         checks.append("Luau static compilation passed for " + f.name)
     return "passed", checks
 
-def make_report(pid, result, checks, notes, source=None, commit=None, files=None):
+def make_report(pid, result, checks, notes, source=None, commit=None, files=None, manifest_sha=None):
     return {
         "protocol": "kaitun-draco-bridge",
         "version": 1,
@@ -275,6 +345,7 @@ def make_report(pid, result, checks, notes, source=None, commit=None, files=None
         "notes": notes,
         "source_branch": source,
         "source_commit": commit,
+        "manifest_blob_sha": manifest_sha,
         "files": files or [],
         "execution_performed": False,
         "main_modified": False,
@@ -282,60 +353,79 @@ def make_report(pid, result, checks, notes, source=None, commit=None, files=None
     }
 
 def process(pid, state, retry):
-    if not ID_RE.fullmatch(pid):
-        print("SKIP_INVALID_INBOX_FOLDER")
-        return
-    source = commit = None
+    if not isinstance(pid, str) or not ID_RE.fullmatch(pid):
+        print("PROPOSAL_BLOCKED_INVALID_ID")
+        return "blocked"
+    source = commit = manifest_sha = None
     files = []
     try:
-        m = manifest_for(pid)
-        source = m["source_branch"]
+        manifest, manifest_sha = manifest_for(pid)
+        source = manifest["source_branch"]
         commit = branch_sha(source)
         old = state["processed"].get(pid)
-        if not retry and old and old.get("source_commit") == commit:
+        if (
+            not retry and isinstance(old, dict)
+            and old.get("result") == "passed"
+            and old.get("source_commit") == commit
+            and old.get("manifest_blob_sha") == manifest_sha
+        ):
             print("ALREADY_PROCESSED:", pid)
-            return
+            return "passed"
         folder = STAGE / "proposals" / pid / commit[:12]
-        folder.mkdir(parents=True, exist_ok=True)
-        if folder.is_symlink():
-            raise BridgeError("Unsafe proposal staging directory")
+        ensure_local_dir(folder, STAGE)
         staged = []
-        for target in m["target_files"]:
-            data = api(cpath(target, source))
-            raw = decode_file(data, MAX_SOURCE)
-            raw.decode("utf-8")
+        for target in manifest["target_files"]:
+            remote_file = api(cpath(target, commit))
+            raw = decode_file(remote_file, MAX_SOURCE)
+            try:
+                raw.decode("utf-8")
+            except UnicodeDecodeError:
+                raise BridgeError("Candidate file is not valid UTF-8") from None
             dest = folder / pathlib.Path(target).name
             safe_write(dest, raw, folder)
-            files.append({"path": target, "bytes": len(raw), "blob_sha": data.get("sha", "")})
+            blob_sha = remote_file.get("sha")
+            if not isinstance(blob_sha, str) or not re.fullmatch(r"[0-9a-f]{40}", blob_sha):
+                raise BridgeError("Candidate Git blob SHA is invalid")
+            files.append({"path": target, "bytes": len(raw), "blob_sha": blob_sha})
             staged.append(dest)
         result, compiler_checks = static_check(staged)
         checks = [
-            "manifest_valid", "source_branch_valid", "target_paths_allowlisted",
-            "files_staged", "candidate_code_not_executed"
+            "manifest_valid", "source_branch_valid", "source_commit_pinned",
+            "target_paths_allowlisted", "files_staged", "candidate_code_not_executed"
         ] + compiler_checks
         notes = [
             "Static checks only; candidate code was never executed.",
             "A passed result is not runtime validation or promotion approval.",
             "main and live Kaitun Draco files were not modified."
         ]
-        report = make_report(pid, result, checks, notes, source, commit, files)
+        report = make_report(pid, result, checks, notes, source, commit, files, manifest_sha)
     except ApiError as e:
-        result = "blocked" if e.status in (403, 404, 429) else "failed"
-        report = make_report(pid, result, ["proposal_processing_started"],
-                             [f"GitHub API could not provide a proposal resource (HTTP {e.status})."], source, commit, files)
+        result = "blocked" if e.status in (403, 404, 409, 422, 429) or e.status >= 500 else "failed"
+        report = make_report(
+            pid, result, ["proposal_processing_started"],
+            [f"GitHub API could not provide a proposal resource (HTTP {e.status})."],
+            source, commit, files, manifest_sha
+        )
     except BridgeError as e:
-        report = make_report(pid, "failed", ["proposal_processing_started"],
-                             ["Validation or staging failed: " + str(e)], source, commit, files)
+        report = make_report(
+            pid, "failed", ["proposal_processing_started"],
+            ["Validation or staging failed: " + str(e)],
+            source, commit, files, manifest_sha
+        )
     except Exception:
         logging.exception("Proposal processing failed: %s", pid)
-        report = make_report(pid, "failed", ["proposal_processing_started"],
-                             ["Internal error; details remain in local log."], source, commit, files)
+        report = make_report(
+            pid, "failed", ["proposal_processing_started"],
+            ["Internal error; details remain in local log."],
+            source, commit, files, manifest_sha
+        )
     local = REPORTS / (pid + ".json")
     raw_report = json.dumps(report, ensure_ascii=False, indent=2).encode("utf-8")
     atomic_local_write(local, raw_report, ROOT)
     remote = report_upload(report)
     state["processed"][pid] = {
         "source_commit": commit,
+        "manifest_blob_sha": manifest_sha,
         "result": report["result"],
         "report_path": remote,
         "reported_at_utc": report["tested_at_utc"]
@@ -343,6 +433,7 @@ def process(pid, state, retry):
     state_save(state)
     print("PROPOSAL_RESULT:", report["result"])
     print("REPORT_UPLOADED_VERIFIED:", remote)
+    return report["result"]
 
 def health_report_upload(report):
     path = "bridge/outbox/house3-health.json"
@@ -413,11 +504,14 @@ def scan(retry=False, watch=False):
             if e.status != 404:
                 raise
             listing = []
-        if not isinstance(listing, list):
-            raise BridgeError("Inbox is not a directory")
-        ids = sorted(x["name"] for x in listing if x.get("type") == "dir" and isinstance(x.get("name"), str))
-        if len(ids) > 50:
-            raise BridgeError("Inbox exceeds 50 proposal folders")
+        if not isinstance(listing, list) or any(not isinstance(item, dict) for item in listing):
+            raise BridgeError("Inbox is not a valid directory listing")
+        ids = sorted(
+            item["name"] for item in listing
+            if item.get("type") == "dir" and isinstance(item.get("name"), str)
+        )
+        if len(ids) > MAX_INBOX_ITEMS:
+            raise BridgeError("Inbox exceeds the configured proposal-folder limit")
         proposal_count = len(ids)
         checks.append("inbox_read")
         if not ids:
@@ -425,12 +519,17 @@ def scan(retry=False, watch=False):
         else:
             state = state_load()
             for pid in ids:
-                process(pid, state, retry)
-                item = state["processed"].get(pid, {})
-                outcome = item.get("result")
+                outcome = process(pid, state, retry)
                 if outcome in outcomes:
                     outcomes[outcome] += 1
             checks.append("proposal_processing_completed")
+            checks.append("proposal_results_evaluated")
+            if outcomes["failed"] or outcomes["blocked"]:
+                result = "failed"
+                error = (
+                    "Proposal processing was not fully passed: "
+                    f"passed={outcomes['passed']}, failed={outcomes['failed']}, blocked={outcomes['blocked']}"
+                )
         print("HOUSE3_SCAN_COMPLETE")
     except Exception as e:
         result = "failed"
