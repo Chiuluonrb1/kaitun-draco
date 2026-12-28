@@ -169,6 +169,36 @@ class AIResponseParsingTests(unittest.TestCase):
             finally:
                 storage.DB_PATH = original_path
 
+    def test_worker_stops_before_second_provider_after_shutdown(self):
+        import queue
+        import threading
+        import room
+        from unittest.mock import patch
+
+        original_queue = room.task_queue
+        original_stop = room.stop_event
+        room.task_queue = queue.Queue()
+        room.stop_event = threading.Event()
+        room.task_queue.put("Tin nhắn kiểm tra")
+        room.task_queue.put(None)
+
+        def finish_first_provider():
+            room.stop_event.set()
+            return ("GPT OK", 0.01)
+
+        try:
+            with patch.object(
+                room, "ask_chatgpt", side_effect=finish_first_provider
+            ) as gpt, patch.object(room, "ask_gemini") as gemini, patch.object(
+                room, "add_message"
+            ):
+                room._ai_worker()
+                gpt.assert_called_once_with()
+                gemini.assert_not_called()
+        finally:
+            room.task_queue = original_queue
+            room.stop_event = original_stop
+
     def test_worker_calls_chatgpt_and_gemini_once_each(self):
         import queue
         import threading
