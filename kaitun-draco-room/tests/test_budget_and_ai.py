@@ -633,6 +633,32 @@ class GitHubBridgeSafetyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Tham so"):
             room._execute_github_tool("github_read_file", {"path": "room.py", "ref": "main"})
 
+    def test_offline_checks_use_isolated_home_and_environment(self):
+        import github_bridge
+        import os
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "tests").mkdir()
+            (root / "sample.py").write_text("VALUE = 1\\n", encoding="utf-8")
+            calls = []
+
+            def fake_run(command, **kwargs):
+                calls.append((command, kwargs))
+                return None
+
+            with patch.object(github_bridge.subprocess, "run", side_effect=fake_run):
+                github_bridge.run_offline_checks(root)
+
+            self.assertEqual(len(calls), 2)
+            for command, kwargs in calls:
+                self.assertEqual(command[0], sys.executable)
+                self.assertIn("-I", command)
+                self.assertEqual(kwargs["env"]["HOME"], str(root / ".candidate-home"))
+                self.assertNotIn("OPENAI_API_KEY", kwargs["env"])
+                self.assertNotIn("GITHUB_TOKEN", kwargs["env"])
+
     def test_candidate_checks_use_supplied_remote_snapshot(self):
         import github_bridge
 

@@ -11,6 +11,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import urllib.error
 import urllib.parse
@@ -159,15 +160,28 @@ def run_offline_checks(project_root: Path | None = None) -> None:
     """Compile project Python files and run the offline unittest suite."""
     root = Path(project_root) if project_root is not None else Path(__file__).resolve().parent
     py_files = sorted(root.glob("*.py"))
+    # Candidate tests run with a disposable HOME and a minimal environment.
+    # This prevents them from loading the user's real API/GitHub keys or settings.
+    sandbox_home = root / ".candidate-home"
+    sandbox_home.mkdir(mode=0o700, exist_ok=True)
+    env = {
+        "HOME": str(sandbox_home),
+        "TMPDIR": str(root),
+        "TEMP": str(root),
+        "TMP": str(root),
+        "PATH": os.defpath,
+        "PYTHONNOUSERSITE": "1",
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+    python = sys.executable
     subprocess.run(
-        [os.environ.get("PYTHON", "python"), "-m", "py_compile",
+        [python, "-I", "-m", "py_compile",
          *[str(path) for path in py_files]],
-        cwd=root, check=True, timeout=90,
+        cwd=root, env=env, check=True, timeout=90,
     )
     subprocess.run(
-        [os.environ.get("PYTHON", "python"), "-m", "unittest",
-         "discover", "-s", "tests", "-v"],
-        cwd=root, check=True, timeout=180,
+        [python, "-I", "-m", "unittest", "discover", "-s", "tests", "-v"],
+        cwd=root, env=env, check=True, timeout=180,
     )
 
 def run_candidate_checks(
