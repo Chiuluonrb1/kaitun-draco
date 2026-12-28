@@ -34,6 +34,8 @@ Check an update without changing the installed runner:
 
 `python ~/kaitun-draco-bridge/update_manager.py --check --id <id>`
 
+Before applying, stop any foreground `bridge.py --watch` process with Ctrl+C. The updater replaces the on-disk file but does not hot-reload or terminate an already-running Python process.
+
 After reviewing and explicitly approving that exact update, apply it:
 
 `python ~/kaitun-draco-bridge/update_manager.py --apply <id>`
