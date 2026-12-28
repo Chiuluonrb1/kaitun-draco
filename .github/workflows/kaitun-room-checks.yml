@@ -32,9 +32,9 @@ jobs:
             kaitun-draco-room/budget_v2.py \
             kaitun-draco-room/secrets_store.py \
             kaitun-draco-room/setup_keys.py \
-            kaitun-draco-room/github_bridge.py \\
-            kaitun-draco-room/setup_github.py \\
-            kaitun-draco-room/sync.py \\
+            kaitun-draco-room/github_bridge.py \
+            kaitun-draco-room/setup_github.py \
+            kaitun-draco-room/sync.py \
             kaitun-draco-room/ui_test.py
       - name: Run offline regression tests
         run: python -m unittest discover -s kaitun-draco-room/tests -v
