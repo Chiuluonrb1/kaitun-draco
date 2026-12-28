@@ -623,6 +623,37 @@ class GitHubBridgeSafetyTests(unittest.TestCase):
 
         check_no_additional_properties(room._gemini_tool_config())
 
+    def test_github_status_command_reports_only_fixed_branch(self):
+        import github_bridge
+        import room
+
+        captured = []
+        with (
+            patch.object(github_bridge, "verify_connection", return_value="a" * 40),
+            patch.object(room, "add_message", side_effect=lambda sender, content: captured.append((sender, content))),
+        ):
+            self.assertTrue(room.handle_command("/github"))
+
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(captured[0][0], "SYSTEM")
+        self.assertIn("bridge/kaitun-draco-room", captured[0][1])
+        self.assertNotIn("main", captured[0][1])
+
+    def test_github_status_command_hides_connection_error_details(self):
+        import github_bridge
+        import room
+
+        captured = []
+        with (
+            patch.object(github_bridge, "verify_connection", side_effect=RuntimeError("secret detail")),
+            patch.object(room, "add_message", side_effect=lambda sender, content: captured.append((sender, content))),
+        ):
+            self.assertTrue(room.handle_command("/github"))
+
+        self.assertEqual(len(captured), 1)
+        self.assertIn("python setup_github.py --replace", captured[0][1])
+        self.assertNotIn("secret detail", captured[0][1])
+
     def test_github_tool_dispatch_rejects_unknown_tool(self):
         import room
         with self.assertRaisesRegex(ValueError, "khong duoc phep"):

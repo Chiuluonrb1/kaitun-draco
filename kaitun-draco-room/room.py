@@ -782,8 +782,9 @@ def handle_command(command: str) -> bool:
     if value == "/help":
         add_message(
             "SYSTEM",
-            "Lệnh: /help, /input, /budget, /status, /keys, /count, /history, /setup, /save, /exit. "
-            "Tin nhắn thường sẽ được gửi lần lượt cho ChatGPT rồi Gemini."
+            "Lệnh: /help, /input, /budget, /status, /github, /keys, /count, /history, /setup, /save, /exit. "
+            "ChatGPT và Gemini có thể đọc/sửa mã nguồn GitHub trên nhánh bridge/kaitun-draco-room "
+            "khi GitHub token đã được cấu hình; yêu cầu bằng tin nhắn bình thường."
         )
         return True
     if value == "/input":
@@ -802,6 +803,24 @@ def handle_command(command: str) -> bool:
         return True
     if value == "/status":
         add_message("SYSTEM", _status_text())
+        return True
+    if value == "/github":
+        try:
+            import github_bridge
+            head = github_bridge.verify_connection()
+            add_message(
+                "SYSTEM",
+                "GitHub đã kết nối: Chiuluonrb1/kaitun-draco / "
+                + github_bridge.BRANCH + " ("
+                + head[:8] + "). Chỉ thao tác trên nhánh này."
+            )
+        except Exception:
+            add_message(
+                "SYSTEM",
+                "GitHub chưa kết nối. Cần Fine-grained PAT có Contents: Read and write "
+                "cho đúng repository. Nếu token cũ sai, cấu hình lại bằng "
+                "python setup_github.py --replace. Token được nhập ẩn."
+            )
         return True
     if value == "/keys":
         configured = secrets_store.configured_status()
