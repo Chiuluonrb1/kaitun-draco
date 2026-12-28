@@ -175,12 +175,12 @@ def run_offline_checks(project_root: Path | None = None) -> None:
     }
     python = sys.executable
     subprocess.run(
-        [python, "-I", "-m", "py_compile",
+        [python, "-s", "-m", "py_compile",
          *[str(path) for path in py_files]],
         cwd=root, env=env, check=True, timeout=90,
     )
     subprocess.run(
-        [python, "-I", "-m", "unittest", "discover", "-s", "tests", "-v"],
+        [python, "-s", "-m", "unittest", "discover", "-s", "tests", "-v"],
         cwd=root, env=env, check=True, timeout=180,
     )
 

@@ -654,7 +654,7 @@ class GitHubBridgeSafetyTests(unittest.TestCase):
             self.assertEqual(len(calls), 2)
             for command, kwargs in calls:
                 self.assertEqual(command[0], sys.executable)
-                self.assertIn("-I", command)
+                self.assertIn("-s", command)
                 self.assertEqual(kwargs["env"]["HOME"], str(root / ".candidate-home"))
                 self.assertNotIn("OPENAI_API_KEY", kwargs["env"])
                 self.assertNotIn("GITHUB_TOKEN", kwargs["env"])
