@@ -1,4 +1,16 @@
-from datetime import datetime
+#!/usr/bin/env python3
+"""Kaitun Draco AI Room: persistent group chat with budget-guarded GPT/Gemini."""
+from __future__ import annotations
+
+import json
+import queue
+import threading
+import urllib.error
+import urllib.request
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any
+
 from prompt_toolkit import Application
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout import Layout
@@ -6,40 +18,98 @@ from prompt_toolkit.layout.containers import HSplit, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.styles import Style
 from prompt_toolkit.widgets import TextArea
+
+import budget
+import secrets_store
 import storage
 
 TITLE = "NHÓM 2 THẰNG TAY SAI"
+OPENAI_MODEL = "gpt-6-luna"
+GEMINI_MODEL = "gemini-3.8-flash"
+USD_TO_VND_BUFFERED = 30_000
+TOTAL_BUDGET_VND = 100_000
+SAFETY_RESERVE_VND = 15_000
+ACTIVE_BUDGET_VND = TOTAL_BUDGET_VND - SAFETY_RESERVE_VND
+MAX_OUTPUT_TOKENS = 512
+MAX_CONTEXT_BYTES = 12_000
+HTTP_TIMEOUT_SECONDS = 45
+SYSTEM_PROMPT = (
+    "Bạn là thành viên của Nhóm 2 thằng tay sai. "
+    "Đại ca là người dùng. Trả lời bằng tiếng Việt tự nhiên, hữu ích, "
+    "đi thẳng vào vấn đề. Bạn đang trò chuyện nhóm với một AI khác; "
+    "có thể phản biện lịch sự và bổ sung ý kiến. Không giả vờ là AI còn lại."
+)
 
-messages = []
-app = None
-chat_box = None
+messages: list[dict[str, Any]] = []
+messages_lock = threading.RLock()
+task_queue: queue.Queue[str | None] = queue.Queue()
+app: Application | None = None
+chat_box: TextArea | None = None
+worker_thread: threading.Thread | None = None
 
 
-def current_timestamp():
+class ProviderHTTPError(RuntimeError):
+    def __init__(self, status: int, detail: str):
+        self.status = status
+        self.detail = detail
+        super().__init__(f"HTTP {status}: {detail}")
+
+
+def current_timestamp() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
-def load_history():
+def ensure_budget_configuration() -> None:
+    """Apply published standard token rates and keep a 15,000đ safety buffer."""
+    budget.initialize()
+    if budget.get_limit() > ACTIVE_BUDGET_VND:
+        budget.set_limit(ACTIVE_BUDGET_VND)
+
+    # OpenAI standard API pricing for gpt-6-luna: $0.10 input / $0.50 output
+    # per million tokens. Exchange rate is deliberately padded to 30,000 VND/USD.
+    budget.configure_price(
+        "openai", OPENAI_MODEL, 0.10, 0.50, USD_TO_VND_BUFFERED
+    )
+
+    # Google announced a scheduled Gemini 3.8 Flash rate change for 2027-01-01.
+    # Do not use the old rate once the effective date arrives.
+    if date.today() < date(2027, 1, 1):
+        gemini_input, gemini_output = 0.75, 3.75
+    else:
+        gemini_input, gemini_output = 1.50, 7.50
+    budget.configure_price(
+        "gemini", GEMINI_MODEL,
+        gemini_input, gemini_output, USD_TO_VND_BUFFERED
+    )
+
+
+def load_history() -> None:
     global messages
-    messages = storage.get_history()
+    messages = storage.get_history(limit=250)
 
 
-def add_message(sender, content):
-    sender = str(sender).upper()
+def add_message(sender: str, content: str) -> None:
+    sender = str(sender).strip().upper()
     content = str(content)
+    if not content.strip():
+        return
 
+    created_at = current_timestamp()
     storage.save_message(sender, content)
-    messages.append({
-        "sender": sender,
-        "content": content,
-        "created_at": current_timestamp(),
-    })
-
+    with messages_lock:
+        messages.append({
+            "sender": sender,
+            "content": content,
+            "created_at": created_at,
+        })
     if app is not None:
-        app.invalidate()
+        try:
+            app.invalidate()
+        except Exception:
+            pass
 
 
-def display_name(sender):
+def display_name(sender: str) -> str:
     names = {
         "YOU": "Đại ca có việc cần nhờ",
         "GPT": "ChatGPT",
@@ -49,7 +119,7 @@ def display_name(sender):
     return names.get(sender, sender)
 
 
-def format_timestamp(value):
+def format_timestamp(value: Any) -> str:
     try:
         parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
         return parsed.astimezone().strftime("%H:%M:%S")
@@ -59,131 +129,419 @@ def format_timestamp(value):
 
 def render_messages():
     result = []
-    for item in messages:
+    with messages_lock:
+        snapshot = list(messages[-250:])
+    for item in snapshot:
         sender = item.get("sender", "SYSTEM")
         content = item.get("content", "")
         timestamp = format_timestamp(item.get("created_at"))
-
         result.append(("", f"[{timestamp}] "))
         style_name = {
             "YOU": "class:you",
             "GPT": "class:gpt",
             "GEMINI": "class:gemini",
         }.get(sender, "class:system")
-
         result.append((style_name, display_name(sender)))
         result.append(("", f": {content}\n"))
-
     return result
 
 
-def send_message():
+def _budget_summary() -> str:
+    status = budget.get_status()
+    return (
+        f"Ngân sách tháng {status['month']}: "
+        f"đã dùng {status['spent_vnd']:,.0f}đ; "
+        f"đang giữ chỗ {status['reserved_vnd']:,.0f}đ; "
+        f"còn {status['remaining_vnd']:,.0f}đ trên hạn mức "
+        f"{status['limit_vnd']:,.0f}đ. "
+        f"15.000đ còn lại được giữ làm dự phòng trong tổng trần 100.000đ. "
+        f"Phiếu chưa rõ kết quả API: {status['unknown_reservations']}."
+    )
+
+
+def _status_text() -> str:
+    configured = secrets_store.configured_status()
+    return (
+        f"Khóa OpenAI: {'đã lưu' if configured['openai'] else 'chưa có'}; "
+        f"khóa Gemini: {'đã lưu' if configured['gemini'] else 'chưa có'}.\n"
+        f"Mô hình ChatGPT: {OPENAI_MODEL}; Gemini: {GEMINI_MODEL}.\n"
+        + _budget_summary()
+    )
+
+
+def _conversation(provider: str) -> list[dict[str, str]]:
+    history = storage.get_history(limit=30)
+    selected = []
+    used = 0
+
+    for item in reversed(history):
+        sender = str(item.get("sender", "")).upper()
+        if sender not in ("YOU", "GPT", "GEMINI"):
+            continue
+        content = str(item.get("content", "")).strip()
+        if not content:
+            continue
+        label = "Đại ca" if sender == "YOU" else display_name(sender)
+        text = f"{label}: {content}"
+        encoded_size = len(text.encode("utf-8"))
+        if used + encoded_size > MAX_CONTEXT_BYTES:
+            available = MAX_CONTEXT_BYTES - used
+            if available <= 0:
+                break
+            raw = text.encode("utf-8")[-available:]
+            text = raw.decode("utf-8", errors="ignore")
+            encoded_size = len(text.encode("utf-8"))
+        selected.append((sender, text))
+        used += encoded_size
+        if used >= MAX_CONTEXT_BYTES:
+            break
+
+    selected.reverse()
+    if provider == "openai":
+        result: list[dict[str, str]] = [
+            {"role": "system", "content": SYSTEM_PROMPT}
+        ]
+        for sender, text in selected:
+            role = "user" if sender == "YOU" else "assistant"
+            if result and result[-1]["role"] == role and role != "system":
+                result[-1]["content"] += "\n\n" + text
+            else:
+                result.append({"role": role, "content": text})
+        return result
+
+    # Gemini uses "model" for assistant turns and requires alternating roles.
+    result = []
+    for sender, text in selected:
+        role = "user" if sender == "YOU" else "model"
+        if result and result[-1]["role"] == role:
+            result[-1]["parts"][0]["text"] += "\n\n" + text
+        else:
+            result.append({"role": role, "parts": [{"text": text}]})
+    while result and result[0]["role"] != "user":
+        result.pop(0)
+    if not result:
+        result = [{"role": "user", "parts": [{"text": "Xin chào."}]}]
+    return result
+
+
+def _post_json(url: str, headers: dict[str, str], payload: dict[str, Any]):
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    request = urllib.request.Request(
+        url, data=body, headers=headers, method="POST"
+    )
+    try:
+        with urllib.request.urlopen(
+            request, timeout=HTTP_TIMEOUT_SECONDS
+        ) as response:
+            raw = response.read(2_000_001)
+            if len(raw) > 2_000_000:
+                raise RuntimeError("Phản hồi từ AI vượt giới hạn 2 MB.")
+            data = json.loads(raw.decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read(2000).decode("utf-8", errors="replace")
+        raise ProviderHTTPError(exc.code, detail[:500]) from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise RuntimeError(
+            "Không xác định được kết quả kết nối; ngân sách sẽ giữ phiếu dự trù."
+        ) from exc
+    if not isinstance(data, dict):
+        raise RuntimeError("AI trả về dữ liệu không hợp lệ.")
+    return data, len(body)
+
+
+def _openai_response(key: str, history: list[dict[str, str]]):
+    payload = {
+        "model": OPENAI_MODEL,
+        "input": history,
+        "max_output_tokens": MAX_OUTPUT_TOKENS,
+    }
+    return _post_json(
+        "https://api.openai.com/v1/responses",
+        {
+            "Authorization": "Bearer " + key,
+            "Content-Type": "application/json",
+        },
+        payload,
+    )
+
+
+def _gemini_response(key: str, history: list[dict[str, Any]]):
+    payload = {
+        "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+        "contents": history,
+        "generationConfig": {"maxOutputTokens": MAX_OUTPUT_TOKENS},
+    }
+    return _post_json(
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        + GEMINI_MODEL + ":generateContent",
+        {
+            "x-goog-api-key": key,
+            "Content-Type": "application/json",
+        },
+        payload,
+    )
+
+
+def _extract_openai(data: dict[str, Any]):
+    parts = []
+    for item in data.get("output", []):
+        if not isinstance(item, dict) or item.get("type") != "message":
+            continue
+        for part in item.get("content", []):
+            if isinstance(part, dict) and part.get("type") == "output_text":
+                parts.append(str(part.get("text", "")))
+    text = str(data.get("output_text", "")).strip() or "\n".join(parts).strip()
+    usage = data.get("usage") or {}
+    input_tokens = usage.get("input_tokens")
+    output_tokens = usage.get("output_tokens")
+    if not text or not isinstance(input_tokens, int) or not isinstance(output_tokens, int):
+        raise RuntimeError("Phản hồi ChatGPT thiếu nội dung hoặc số token tính phí.")
+    return text, input_tokens, output_tokens
+
+
+def _extract_gemini(data: dict[str, Any]):
+    candidates = data.get("candidates") or []
+    parts = []
+    if candidates and isinstance(candidates[0], dict):
+        content = candidates[0].get("content") or {}
+        for part in content.get("parts", []):
+            if isinstance(part, dict) and part.get("text"):
+                parts.append(str(part["text"]))
+    text = "\n".join(parts).strip()
+    usage = data.get("usageMetadata") or {}
+    input_tokens = usage.get("promptTokenCount")
+    output_tokens = usage.get("candidatesTokenCount")
+    thinking_tokens = usage.get("thoughtsTokenCount", 0)
+    if output_tokens is None and usage.get("totalTokenCount") is not None:
+        output_tokens = max(0, int(usage["totalTokenCount"]) - int(input_tokens or 0))
+    if not text or not isinstance(input_tokens, int) or not isinstance(output_tokens, int):
+        raise RuntimeError("Phản hồi Gemini thiếu nội dung hoặc số token tính phí.")
+    return text, input_tokens, output_tokens + int(thinking_tokens or 0)
+
+
+def ask_provider(provider: str) -> tuple[str, float]:
+    keys = secrets_store.load_keys()
+    key = keys.get(provider, "")
+    if not key:
+        raise RuntimeError(
+            "Chưa cấu hình khóa " + provider.upper()
+            + ". Thoát phòng rồi chạy: python setup_keys.py"
+        )
+
+    if provider == "openai":
+        model = OPENAI_MODEL
+        history = _conversation("openai")
+        request_data, request_bytes = None, 0
+    elif provider == "gemini":
+        model = GEMINI_MODEL
+        history = _conversation("gemini")
+        request_data, request_bytes = None, 0
+    else:
+        raise ValueError("Nhà cung cấp AI không được hỗ trợ.")
+
+    # A byte-based upper estimate is deliberately conservative for Vietnamese.
+    estimate = min(10_000_000, request_bytes + 512)
+    reservation_id = budget.reserve_call(
+        provider, model, estimate, MAX_OUTPUT_TOKENS
+    )
+    budget.mark_submitted(reservation_id)
+
+    try:
+        if provider == "openai":
+            data, request_bytes = _openai_response(key, history)
+            text, input_tokens, output_tokens = _extract_openai(data)
+        else:
+            data, request_bytes = _gemini_response(key, history)
+            text, input_tokens, output_tokens = _extract_gemini(data)
+
+        cost = budget.settle_call(
+            reservation_id, input_tokens, output_tokens
+        )
+        return text, cost
+    except ProviderHTTPError as exc:
+        if exc.status in (400, 401, 403, 404, 413, 422, 429):
+            budget.release_rejected_call(reservation_id, exc.status)
+        else:
+            try:
+                budget.mark_unknown(reservation_id)
+            except Exception:
+                pass
+        raise RuntimeError(f"{provider.upper()} bị từ chối yêu cầu: {exc}") from exc
+    except Exception as exc:
+        try:
+            budget.mark_unknown(reservation_id)
+        except Exception:
+            pass
+        raise RuntimeError(str(exc)) from exc
+
+
+def _ai_worker() -> None:
+    while True:
+        prompt = task_queue.get()
+        try:
+            if prompt is None:
+                return
+            for provider, sender in (("openai", "GPT"), ("gemini", "GEMINI")):
+                try:
+                    answer, cost = ask_provider(provider)
+                    add_message(
+                        sender,
+                        answer + f"\n[Chi phí ước tính: {cost:,.4f}đ]"
+                    )
+                except Exception as exc:
+                    add_message(
+                        "SYSTEM",
+                        f"{display_name(sender)} chưa trả lời: {exc}"
+                    )
+        finally:
+            task_queue.task_done()
+
+
+def handle_command(command: str) -> bool:
+    value = command.strip().lower()
+    if value in ("/exit", "/quit"):
+        if app is not None:
+            app.exit()
+        return True
+    if value == "/help":
+        add_message(
+            "SYSTEM",
+            "Lệnh: /help, /budget, /status, /keys, /count, /history, /setup, /exit. "
+            "Tin nhắn thường sẽ được gửi lần lượt cho ChatGPT rồi Gemini."
+        )
+        return True
+    if value == "/budget":
+        add_message("SYSTEM", _budget_summary())
+        return True
+    if value == "/status":
+        add_message("SYSTEM", _status_text())
+        return True
+    if value == "/keys":
+        configured = secrets_store.configured_status()
+        add_message(
+            "SYSTEM",
+            "OpenAI: " + ("đã lưu" if configured["openai"] else "chưa có")
+            + "; Gemini: " + ("đã lưu" if configured["gemini"] else "chưa có")
+            + ". Không hiển thị giá trị khóa."
+        )
+        return True
+    if value == "/count":
+        add_message(
+            "SYSTEM", f"Tổng số tin nhắn đã lưu: {storage.count_messages()}."
+        )
+        return True
+    if value == "/history":
+        add_message(
+            "SYSTEM",
+            f"Đang lưu {storage.count_messages()} tin nhắn; "
+            f"màn hình đang nạp tối đa {len(messages)} tin gần nhất."
+        )
+        return True
+    if value == "/setup":
+        add_message(
+            "SYSTEM",
+            "Thoát phòng bằng Ctrl+X, sau đó chạy: python setup_keys.py. "
+            "Khóa được nhập ẩn, không gửi vào chat."
+        )
+        return True
+    return False
+
+
+def send_message() -> None:
+    if chat_box is None:
+        return
     value = chat_box.text.strip()
     if not value:
         return
-
     chat_box.text = ""
-    command = value.lower()
 
-    if command == "/exit":
-        app.exit()
+    if value.startswith("/") and handle_command(value):
+        return
+    if len(value) > 6000:
+        add_message("SYSTEM", "Tin nhắn quá dài. Giới hạn hiện tại là 6.000 ký tự.")
         return
 
     add_message("YOU", value)
-
-    if command == "/help":
-        add_message(
-            "SYSTEM",
-            "Lệnh: /help, /count, /history, /exit. "
-            "Nhấn Ctrl+X để thoát phòng."
-        )
-    elif command == "/count":
-        add_message(
-            "SYSTEM",
-            f"Tổng số tin nhắn đã lưu: {storage.count_messages()}."
-        )
-    elif command == "/history":
-        add_message(
-            "SYSTEM",
-            f"Đang hiển thị {len(messages)} tin nhắn trong lịch sử."
-        )
-    else:
-        add_message(
-            "SYSTEM",
-            "Tin nhắn đã được lưu vào SQLite. "
-            "ChatGPT và Gemini chưa được kết nối API."
-        )
-
-    if app is not None:
-        app.invalidate()
+    task_queue.put(value)
+    add_message("SYSTEM", "Đã nhận tin. ChatGPT và Gemini đang lần lượt phản hồi...")
 
 
-kb = KeyBindings()
-
-
-@kb.add("c-x")
-def exit_room(event):
-    event.app.exit()
-
-
-@kb.add("c-c")
-def exit_ctrl_c(event):
-    event.app.exit()
-
-
-@kb.add("enter")
-def enter_message(event):
-    send_message()
-
-
-load_history()
-
-if not messages:
-    add_message("SYSTEM", "Chào mừng Đại ca đến với Nhóm 2 thằng tay sai!")
-    add_message("SYSTEM", "Lịch sử trò chuyện được lưu tự động.")
-
-
-chat_box = TextArea(
-    height=3,
-    prompt="Đại ca: ",
-    multiline=False,
-    wrap_lines=True,
-)
-
-message_view = Window(
-    content=FormattedTextControl(render_messages),
-    wrap_lines=True,
-)
-
-style = Style.from_dict({
-    "you": "bold #00ffff",
-    "gpt": "bold #00afff",
-    "gemini": "bold #00ff00",
-    "system": "bold #ffff00",
-})
-
-root = HSplit([
-    Window(
-        content=FormattedTextControl(
-            lambda: [("class:system", f" {TITLE} ")]
+def build_app() -> Application:
+    global chat_box
+    chat_box = TextArea(
+        height=3,
+        prompt="Đại ca: ",
+        multiline=False,
+        wrap_lines=True,
+    )
+    message_view = Window(
+        content=FormattedTextControl(render_messages),
+        wrap_lines=True,
+    )
+    style = Style.from_dict({
+        "you": "bold #00ffff",
+        "gpt": "bold #00afff",
+        "gemini": "bold #00ff00",
+        "system": "bold #ffff00",
+    })
+    root = HSplit([
+        Window(
+            content=FormattedTextControl(
+                lambda: [("class:system", f" {TITLE} ")]
+            ),
+            height=1,
         ),
-        height=1,
-    ),
-    message_view,
-    Window(height=1, char="-"),
-    chat_box,
-])
+        message_view,
+        Window(height=1, char="-"),
+        chat_box,
+    ])
+    key_bindings = KeyBindings()
 
-app = Application(
-    layout=Layout(root),
-    key_bindings=kb,
-    style=style,
-    full_screen=True,
-)
+    @key_bindings.add("c-x")
+    def exit_room(event):
+        event.app.exit()
 
-try:
-    app.run()
-except (KeyboardInterrupt, EOFError):
-    pass
+    @key_bindings.add("c-c")
+    def exit_ctrl_c(event):
+        event.app.exit()
 
-print("\nĐã thoát Nhóm 2 thằng tay sai.")
+    @key_bindings.add("enter")
+    def enter_message(event):
+        send_message()
+
+    return Application(
+        layout=Layout(root),
+        key_bindings=key_bindings,
+        style=style,
+        full_screen=True,
+    )
+
+
+def main() -> int:
+    global app, worker_thread
+    ensure_budget_configuration()
+    load_history()
+    if not messages:
+        add_message("SYSTEM", "Chào mừng Đại ca đến với Nhóm 2 thằng tay sai!")
+        add_message(
+            "SYSTEM",
+            "Lịch sử được lưu tự động. ChatGPT/Gemini sẽ trả lời khi có khóa và còn hạn mức."
+        )
+
+    app = build_app()
+    worker_thread = threading.Thread(
+        target=_ai_worker, name="kaitun-ai-worker", daemon=True
+    )
+    worker_thread.start()
+    try:
+        app.run()
+    except (KeyboardInterrupt, EOFError):
+        pass
+    finally:
+        task_queue.put(None)
+    print("\nĐã thoát Nhóm 2 thằng tay sai.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
