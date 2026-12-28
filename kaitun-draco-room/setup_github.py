@@ -16,7 +16,14 @@ def main():
     print("Chi chon repository Chiuluonrb1/kaitun-draco.")
     print("Quyen can co: Contents = Read and write; Metadata = Read-only.")
     print("Khong can quyen Actions, Administration, Workflows hoac account.")
-    token = getpass.getpass("Dan token (ky tu se duoc an): ").strip()
+    if TOKEN_FILE.is_symlink():
+        print("Tu choi token file la symbolic link.")
+        return 1
+    if TOKEN_FILE.is_file():
+        token = TOKEN_FILE.read_text(encoding="utf-8").strip()
+        print("Dang kiem tra token GitHub da luu trong Termux.")
+    else:
+        token = getpass.getpass("Dan token (ky tu se duoc an): ").strip()
     if not token or len(token) > 4096:
         print("Token rong hoac khong hop le.")
         return 1
