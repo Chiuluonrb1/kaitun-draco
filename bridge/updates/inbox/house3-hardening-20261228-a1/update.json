@@ -4,6 +4,6 @@
   "update_id": "house3-hardening-20261228-a1",
   "target_path": "bridge.py",
   "candidate_path": "bridge/updates/house3-hardening-20261228-a1/bridge.py",
-  "sha256": "846e7bbc6c3b13851d29495f77adb5ff5cb3fd87600b0c33e03ceb4f5a76b846",
+  "sha256": "b954c303d1408d8e1c15cd5a856b6073b90923452d1efa90892eb7cc78faa416",
   "change_summary": "Harden House 3 proposal processing with strict GitHub content decoding and metadata validation, symlink-safe staging directories, pinned source commit downloads, manifest-change detection, rotating logs, and health failure propagation."
 }
