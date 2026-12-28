@@ -434,10 +434,13 @@ GITHUB_FUNCTIONS = [
      "parameters": {"type": "object", "properties": {"path": {"type": "string"}},
                     "required": ["path"], "additionalProperties": False}},
     {"name": "github_commit_patch",
-     "description": "Gửi patch. Chỉ commit lên bridge/kaitun-draco-room sau allowlist, quét secret, compile và toàn bộ unittest trên đúng patch. Không thể sửa main.",
+     "description": "Gửi patch dưới dạng danh sách file {path, content}. Chỉ commit lên bridge/kaitun-draco-room sau allowlist, quét secret, compile và toàn bộ unittest trên đúng patch. Không thể sửa main.",
      "parameters": {"type": "object",
                     "properties": {"message": {"type": "string"},
-                                   "files": {"type": "object", "additionalProperties": {"type": "string"}}},
+                                   "files": {"type": "array", "items": {
+                                       "type": "object",
+                                       "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
+                                       "required": ["path", "content"], "additionalProperties": False}}},
                     "required": ["message", "files"], "additionalProperties": False}},
 ]
 MAX_GITHUB_TOOL_ROUNDS = 5
@@ -453,7 +456,8 @@ def _openai_tool_config():
 def _gemini_tool_config():
     return [{"functionDeclarations": [
         {"name": item["name"], "description": item["description"],
-         "parameters": item["parameters"]} for item in GITHUB_FUNCTIONS
+         "parameters": {key: value for key, value in item["parameters"].items()
+                        if key != "additionalProperties"}} for item in GITHUB_FUNCTIONS
     ]}]
 
 
@@ -472,7 +476,18 @@ def _execute_github_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]
     if name == "github_commit_patch":
         if set(arguments) != {"message", "files"}:
             raise ValueError("Tham so patch khong hop le.")
-        sha = github_bridge.commit_files(arguments["files"], arguments["message"])
+        entries = arguments["files"]
+        if not isinstance(entries, list) or not entries or len(entries) > len(github_bridge.ALLOWED_FILES):
+            raise ValueError("Danh sach file patch khong hop le.")
+        patch = {}
+        for entry in entries:
+            if not isinstance(entry, dict) or set(entry) != {"path", "content"}:
+                raise ValueError("Moi muc patch phai co path va content.")
+            path = entry["path"]
+            if path in patch:
+                raise ValueError("Patch bi lap duong dan file.")
+            patch[path] = entry["content"]
+        sha = github_bridge.commit_files(patch, arguments["message"])
         return {"committed": True, "branch": github_bridge.BRANCH, "commit": sha}
     raise ValueError("Cong cu GitHub khong duoc phep.")
 

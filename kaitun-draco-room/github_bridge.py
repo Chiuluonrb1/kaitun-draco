@@ -161,7 +161,8 @@ def run_offline_checks(project_root: Path | None = None) -> None:
     )
 
 def run_candidate_checks(
-    clean: Mapping[str, bytes], project_root: Path | None = None
+    clean: Mapping[str, bytes], project_root: Path | None = None,
+    source_files: Mapping[str, bytes] | None = None,
 ) -> None:
     """Test the exact candidate patch in an isolated, source-only workspace.
 
@@ -171,13 +172,21 @@ def run_candidate_checks(
     source_root = Path(project_root) if project_root is not None else Path(__file__).resolve().parent
     with tempfile.TemporaryDirectory(prefix="kaitun-draco-candidate-") as temporary:
         candidate_root = Path(temporary)
-        for relative in sorted(ALLOWED_FILES):
-            source = source_root / relative
-            if source.is_symlink() or not source.is_file():
-                continue
-            destination = candidate_root / relative
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_bytes(source.read_bytes())
+        if source_files is None:
+            for relative in sorted(ALLOWED_FILES):
+                source = source_root / relative
+                if source.is_symlink() or not source.is_file():
+                    continue
+                destination = candidate_root / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(source.read_bytes())
+        else:
+            for relative, raw in source_files.items():
+                if relative not in ALLOWED_FILES or not isinstance(raw, bytes):
+                    raise ValueError("Snapshot nguon khong hop le.")
+                destination = candidate_root / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(raw)
 
         for repository_path, raw in clean.items():
             if not repository_path.startswith(PROJECT_PREFIX):
@@ -193,15 +202,45 @@ def run_candidate_checks(
             raise RuntimeError("Candidate khong co thu muc tests.")
         run_offline_checks(candidate_root)
 
+def _read_branch_snapshot(head: str) -> dict[str, bytes]:
+    """Fetch allowlisted baseline files from the exact GitHub commit being patched."""
+    tree = _api("GET", _repo_path("git/trees/" + head + "?recursive=1"))
+    entries = {
+        item.get("path"): item.get("sha")
+        for item in tree.get("tree", [])
+        if isinstance(item, dict) and isinstance(item.get("path"), str)
+    }
+    snapshot: dict[str, bytes] = {}
+    for relative in sorted(ALLOWED_FILES):
+        repository_path = PROJECT_PREFIX + relative
+        blob_sha = entries.get(repository_path)
+        if not blob_sha:
+            continue
+        blob = _api("GET", _repo_path("git/blobs/" + blob_sha))
+        if blob.get("encoding") != "base64":
+            raise RuntimeError("Khong doc duoc blob nguon: " + relative)
+        try:
+            snapshot[relative] = base64.b64decode(blob.get("content", ""), validate=False)
+            snapshot[relative].decode("utf-8")
+        except (ValueError, UnicodeError) as exc:
+            raise RuntimeError("Blob nguon khong phai UTF-8: " + relative) from exc
+    if "tests/test_budget_and_ai.py" not in snapshot:
+        raise RuntimeError("Snapshot GitHub thieu bo test bat buoc.")
+    return snapshot
+
+
 def commit_files(files: Mapping[str, str], message: str) -> str:
-    """Test, then atomically commit an allowlisted patch to the fixed branch."""
+    """Test the patch against the live branch snapshot, then commit to that branch only."""
     if not isinstance(message, str) or not message.strip() or len(message) > 120:
         raise ValueError("Commit message rong hoac qua dai.")
     clean = validate_patch(files)
-    run_candidate_checks(clean)
-
-    # Read the current head immediately before building the commit.
     head = verify_connection()
+    snapshot = _read_branch_snapshot(head)
+    run_candidate_checks(clean, source_files=snapshot)
+
+    # Refuse to write if another update landed while candidate tests were running.
+    if verify_connection() != head:
+        raise RuntimeError("Dau nhanh thay doi trong luc kiem tra; dung commit de tranh ghi de.")
     branch = _api("GET", _repo_path("git/ref/heads/" + urllib.parse.quote(BRANCH, safe="/")))
     if branch.get("object", {}).get("sha") != head:
         raise RuntimeError("Dau nhanh thay doi; dung commit de tranh ghi de.")
@@ -231,6 +270,7 @@ def commit_files(files: Mapping[str, str], message: str) -> str:
     if result.get("object", {}).get("sha") != commit["sha"]:
         raise RuntimeError("GitHub chua xac nhan cap nhat nhanh.")
     return commit["sha"]
+
 
 if __name__ == "__main__":
     try:

@@ -496,6 +496,28 @@ class GitHubBridgeSafetyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Tham so"):
             room._execute_github_tool("github_read_file", {"path": "room.py", "ref": "main"})
 
+    def test_candidate_checks_use_supplied_remote_snapshot(self):
+        import github_bridge
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "tests").mkdir()
+            (root / "budget.py").write_text("VALUE = 'local-stale'\\n", encoding="utf-8")
+            candidate_test = (
+                "import unittest\\nimport budget\\n"
+                "class SnapshotTests(unittest.TestCase):\\n"
+                "    def test_remote_snapshot(self):\\n"
+                "        self.assertEqual(budget.VALUE, 'remote-base')\\n"
+            )
+            github_bridge.run_candidate_checks(
+                {},
+                project_root=root,
+                source_files={
+                    "budget.py": b"VALUE = 'remote-base'\\n",
+                    "tests/test_budget_and_ai.py": candidate_test.encode("utf-8"),
+                },
+            )
+
     def test_candidate_checks_overlay_candidate_source_and_tests(self):
         import github_bridge
 
