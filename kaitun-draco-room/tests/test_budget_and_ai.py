@@ -436,3 +436,40 @@ class VietnameseUnicodeAndChatDisplayTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GitHubBridgeSafetyTests(unittest.TestCase):
+    def test_bridge_allows_only_fixed_project_files(self):
+        import github_bridge
+
+        result = github_bridge.validate_patch({
+            "room.py": "VALUE = 'Tiếng Việt'\\n",
+            "tests/test_budget_and_ai.py": "import unittest\\n",
+        })
+        self.assertEqual(
+            set(result),
+            {
+                "kaitun-draco-room/room.py",
+                "kaitun-draco-room/tests/test_budget_and_ai.py",
+            },
+        )
+
+    def test_bridge_rejects_main_or_unlisted_paths(self):
+        import github_bridge
+
+        with self.assertRaisesRegex(ValueError, "ngoai danh sach"):
+            github_bridge.validate_patch({"../main/room.py": "pass\\n"})
+
+    def test_bridge_rejects_secret_like_content(self):
+        import github_bridge
+
+        with self.assertRaisesRegex(ValueError, "secret"):
+            github_bridge.validate_patch({
+                "room.py": "TOKEN = 'ghp_" + ("A" * 30) + "'\\n"
+            })
+
+    def test_bridge_rejects_invalid_python_before_network(self):
+        import github_bridge
+
+        with self.assertRaises(SyntaxError):
+            github_bridge.validate_patch({"room.py": "def broken(:\\n"})
