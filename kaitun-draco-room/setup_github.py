@@ -5,6 +5,7 @@ import getpass
 import json
 import os
 import stat
+import subprocess
 import tempfile
 import urllib.error
 import urllib.parse
@@ -75,11 +76,30 @@ def save_token(token: str) -> None:
             pass
 
 
+def read_clipboard_token() -> str:
+    """Read a copied token without displaying it in the terminal."""
+    try:
+        result = subprocess.run(
+            ["termux-clipboard-get"], check=True, capture_output=True,
+            text=True, encoding="utf-8", timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError("Khong doc duoc clipboard. Can cai Termux:API.") from exc
+    token = result.stdout.strip()
+    if not token:
+        raise RuntimeError("Clipboard dang trong; hay copy token truoc.")
+    return token
+
+
 def main():
     parser = argparse.ArgumentParser(description="Cau hinh GitHub cho Kaitun Draco AI Room.")
     parser.add_argument(
         "--replace", action="store_true",
         help="Nhap va xac minh token moi; giu token cu neu xac minh that bai.",
+    )
+    parser.add_argument(
+        "--clipboard", action="store_true",
+        help="Doc token tu clipboard Termux, khong can dan vao o nhap an.",
     )
     args = parser.parse_args()
 
@@ -97,7 +117,16 @@ def main():
         token = TOKEN_FILE.read_text(encoding="utf-8").strip()
         print("Dang kiem tra token GitHub da luu. Dung --replace de thay token.")
     else:
-        token = getpass.getpass("Dan Fine-grained token (ky tu se duoc an): ").strip()
+        if args.clipboard:
+            try:
+                token = read_clipboard_token()
+            except RuntimeError as exc:
+                print(str(exc))
+                return 1
+        else:
+            token = getpass.getpass(
+                "Dan token (o nhap an, khong hien ky tu): "
+            ).strip()
 
     try:
         token = validate_token(token)
