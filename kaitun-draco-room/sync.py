@@ -124,13 +124,39 @@ def save_state(state):
         pass
 
 def syntax_check(contents):
+    """Validate each allowlisted file with its own language parser."""
     with tempfile.TemporaryDirectory(prefix="kdr-check-") as temp:
         for name, raw in contents.items():
             target = Path(temp) / name
             target.write_bytes(raw)
-            import py_compile
-            py_compile.compile(str(target), doraise=True,
-                                cfile=str(target) + ".pyc")
+            if name.endswith(".py"):
+                import py_compile
+                py_compile.compile(
+                    str(target), doraise=True,
+                    cfile=str(target) + ".pyc"
+                )
+            elif name.endswith(".sh"):
+                bash = shutil.which("bash")
+                if not bash:
+                    raise RuntimeError(
+                        "Khong tim thay Bash de kiem tra cu phap: " + name
+                    )
+                result = subprocess.run(
+                    [bash, "-n", str(target)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    check=False,
+                )
+                if result.returncode:
+                    detail = (result.stderr or result.stdout).strip()
+                    raise RuntimeError(
+                        "Loi cu phap Bash trong %s: %s" % (name, detail)
+                    )
+            else:
+                raise RuntimeError(
+                    "Khong co bo kiem tra cu phap cho file: " + name
+                )
 
 def backup_file(path: Path):
     if not path.exists():
@@ -180,7 +206,7 @@ def status():
 def pull():
     state = load_state()
     remote = {}
-    print("Dang doc 7 file tren GitHub...")
+    print("Dang doc %d file tren GitHub..." % len(ALLOW))
     for name in ALLOW:
         remote[name] = remote_file(name)
     syntax_check({name: item[0] for name, item in remote.items()})
