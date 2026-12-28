@@ -331,16 +331,28 @@ def ask_provider(provider: str) -> tuple[str, float]:
     if provider == "openai":
         model = OPENAI_MODEL
         history = _conversation("openai")
-        request_data, request_bytes = None, 0
+        estimate_payload = {
+            "model": model,
+            "input": history,
+            "max_output_tokens": MAX_OUTPUT_TOKENS,
+        }
     elif provider == "gemini":
         model = GEMINI_MODEL
         history = _conversation("gemini")
-        request_data, request_bytes = None, 0
+        estimate_payload = {
+            "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+            "contents": history,
+            "generationConfig": {"maxOutputTokens": MAX_OUTPUT_TOKENS},
+        }
     else:
         raise ValueError("Nhà cung cấp AI không được hỗ trợ.")
 
-    # A byte-based upper estimate is deliberately conservative for Vietnamese.
-    estimate = min(10_000_000, request_bytes + 512)
+    # Reserve against the exact UTF-8 request body, plus protocol overhead.
+    # A byte-based token estimate is conservative for Vietnamese text.
+    request_bytes = len(json.dumps(
+        estimate_payload, ensure_ascii=False
+    ).encode("utf-8"))
+    estimate = min(10_000_000, request_bytes + 256)
     reservation_id = budget.reserve_call(
         provider, model, estimate, MAX_OUTPUT_TOKENS
     )
