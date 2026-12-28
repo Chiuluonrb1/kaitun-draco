@@ -660,7 +660,7 @@ def main() -> int:
 
     app = build_app()
     worker_thread = threading.Thread(
-        target=_ai_worker, name="kaitun-ai-worker", daemon=True
+        target=_ai_worker, name="kaitun-ai-worker", daemon=False
     )
     worker_thread.start()
     try:
@@ -676,6 +676,10 @@ def main() -> int:
             except queue.Empty:
                 break
         task_queue.put(None)
+        if worker_thread is not None:
+            # Wait for an in-flight request (bounded by HTTP_TIMEOUT_SECONDS).
+            # stop_event prevents starting the next provider after it returns.
+            worker_thread.join(timeout=HTTP_TIMEOUT_SECONDS + 10)
     print("\nĐã thoát Nhóm 2 thằng tay sai.")
     return 0
 
