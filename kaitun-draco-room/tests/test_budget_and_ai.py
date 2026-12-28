@@ -294,7 +294,7 @@ class AIResponseParsingTests(unittest.TestCase):
                 self.assertIn("Ý kiến Gemini", saved)
                 self.assertIn("\nÝ kiến ChatGPT\n", saved)
                 self.assertIn("\nÝ kiến Gemini\n", saved)
-                self.assertNotIn("\nÝ kiến", saved)
+                self.assertNotIn("\nÝ kiến Đại ca", saved)
                 self.assertNotIn("Nội dung của Đại ca", saved)
 
     def test_gemini_total_token_fallback_does_not_double_count_thinking(self):
@@ -496,5 +496,5 @@ class GitHubBridgeSafetyTests(unittest.TestCase):
             )
             github_bridge.run_candidate_checks({
                 "kaitun-draco-room/budget.py": b"VALUE = 'candidate'\n",
-                "kaitun-draco-room/tests/test_candidate.py": candidate_test.encode("utf-8"),
+                "kaitun-draco-room/tests/test_budget_and_ai.py": candidate_test.encode("utf-8"),
             }, project_root=root)
