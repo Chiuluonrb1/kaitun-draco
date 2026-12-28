@@ -6,6 +6,7 @@ import json
 import queue
 import re
 import os
+import shutil
 import threading
 import unicodedata
 import urllib.error
@@ -22,6 +23,7 @@ from prompt_toolkit.data_structures import Point
 from prompt_toolkit.layout.containers import HSplit, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.styles import Style
+from prompt_toolkit.utils import get_cwidth
 from prompt_toolkit.widgets import TextArea
 
 import budget
@@ -97,6 +99,8 @@ def load_history() -> None:
 def add_message(sender: str, content: str) -> None:
     sender = str(sender).strip().upper()
     content = unicodedata.normalize("NFC", str(content))
+    if sender in ("GPT", "GEMINI"):
+        content = capitalize_first_letter(content)
     if not content.strip():
         return
 
@@ -132,28 +136,94 @@ def format_timestamp(value: Any) -> str:
         return "--:--:--"
 
 
+def capitalize_first_letter(value: str) -> str:
+    """Uppercase the first alphabetic Unicode character without losing accents."""
+    text = unicodedata.normalize("NFC", str(value))
+    for index, char in enumerate(text):
+        if char.isalpha():
+            return text[:index] + char.upper() + text[index + 1:]
+    return text
+
+
+def _wrap_display_text(value: str, width: int) -> list[str]:
+    """Wrap text by terminal display cells, preserving Vietnamese characters."""
+    width = max(1, int(width))
+    output: list[str] = []
+    for paragraph in unicodedata.normalize("NFC", str(value)).splitlines() or [""]:
+        words = paragraph.split()
+        if not words:
+            output.append("")
+            continue
+        line = ""
+        for word in words:
+            if get_cwidth(word) > width:
+                if line:
+                    output.append(line)
+                    line = ""
+                piece = ""
+                for char in word:
+                    if piece and get_cwidth(piece + char) > width:
+                        output.append(piece)
+                        piece = char
+                    else:
+                        piece += char
+                line = piece
+                continue
+            candidate = word if not line else line + " " + word
+            if get_cwidth(candidate) <= width:
+                line = candidate
+            else:
+                output.append(line)
+                line = word
+        if line:
+            output.append(line)
+    return output or [""]
+
+
 def render_messages():
-    """Render three participant identities; system records are neutral notices."""
+    """Render spacious participant messages and boxed, readable AI responses."""
     result = []
     with messages_lock:
         snapshot = list(messages[-250:])
+    try:
+        terminal_width = shutil.get_terminal_size((80, 24)).columns
+    except (OSError, ValueError):
+        terminal_width = 80
+    box_width = max(24, min(68, terminal_width - 2))
+    inner_width = box_width - 4
+    horizontal = "─" * (box_width - 2)
+
     for item in snapshot:
         sender = str(item.get("sender", "SYSTEM")).strip().upper()
         content = unicodedata.normalize("NFC", str(item.get("content", "")))
+        if sender in ("GPT", "GEMINI"):
+            content = capitalize_first_letter(content)
         timestamp = format_timestamp(item.get("created_at"))
-        result.append(("", f"[{timestamp}] "))
-        if sender not in ("YOU", "GPT", "GEMINI"):
-            result.append(("class:system", f"• {content}\n"))
-            continue
-        style_name = {
-            "YOU": "class:you",
-            "GPT": "class:gpt",
-            "GEMINI": "class:gemini",
-        }[sender]
-        result.append((style_name, display_name(sender)))
-        result.append(("", f": {content}\n"))
-    return result
 
+        if sender == "SYSTEM":
+            notice_lines = _wrap_display_text(content, max(12, terminal_width - 14))
+            result.append(("", f"[{timestamp}] • "))
+            for index, line in enumerate(notice_lines):
+                if index:
+                    result.append(("", " " * 12))
+                result.append(("class:system", line + "\n"))
+        elif sender == "YOU":
+            result.append(("", f"[{timestamp}] "))
+            result.append(("class:you", display_name(sender)))
+            result.append(("", ":\n"))
+            for line in _wrap_display_text(content, max(12, terminal_width - 6)):
+                result.append(("", "  " + line + "\n"))
+        else:
+            style_name = "class:gpt" if sender == "GPT" else "class:gemini"
+            result.append(("", f"[{timestamp}] "))
+            result.append((style_name, display_name(sender) + "\n"))
+            result.append(("", "  ┌" + horizontal + "┐\n"))
+            for line in _wrap_display_text(content, inner_width):
+                padding = " " * max(0, inner_width - get_cwidth(line))
+                result.append(("", "  │ " + line + padding + " │\n"))
+            result.append(("", "  └" + horizontal + "┘\n"))
+        result.append(("", "\n\n"))
+    return result
 
 def message_cursor_position() -> Point:
     """Keep the message viewport anchored at the newest logical line."""
