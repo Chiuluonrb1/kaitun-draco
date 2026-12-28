@@ -294,7 +294,7 @@ class AIResponseParsingTests(unittest.TestCase):
                 self.assertIn("Ý kiến Gemini", saved)
                 self.assertIn("\nÝ kiến ChatGPT\n", saved)
                 self.assertIn("\nÝ kiến Gemini\n", saved)
-                self.assertNotIn("\nÝ kiến", saved)
+                self.assertNotIn("\\nÝ kiến", saved)
                 self.assertNotIn("Nội dung của Đại ca", saved)
 
     def test_gemini_total_token_fallback_does_not_double_count_thinking(self):
