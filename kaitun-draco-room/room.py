@@ -607,7 +607,8 @@ def _run_provider_with_tools(provider: str, key: str, model: str) -> tuple[str, 
                     ).strip()
                 if not answer: raise RuntimeError("ChatGPT không trả về nội dung văn bản.")
                 return answer, total_cost
-            history.extend(calls)
+            # Preserve reasoning and every output item required by Responses continuation.
+            history.extend(output)
             for call in calls:
                 calls_used += 1
                 if calls_used > MAX_GITHUB_TOOL_CALLS:
@@ -641,7 +642,10 @@ def _run_provider_with_tools(provider: str, key: str, model: str) -> tuple[str, 
                     result = _execute_github_tool(call.get("name", ""), call.get("args", {}))
                 except Exception as exc:
                     result = {"error": str(exc)[:1000]}
-                responses.append({"functionResponse": {"name": call.get("name", ""), "response": result}})
+                function_response = {"name": call.get("name", ""), "response": result}
+                if call.get("id") is not None:
+                    function_response["id"] = call["id"]
+                responses.append({"functionResponse": function_response})
             history.append({"role": "user", "parts": responses})
     raise RuntimeError("AI đã chạm giới hạn vòng gọi công cụ; chưa có câu trả lời cuối.")
 

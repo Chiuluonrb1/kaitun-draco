@@ -536,12 +536,15 @@ class GitHubBridgeSafetyTests(unittest.TestCase):
         import room
 
         first = ({
-            "output": [{
-                "type": "function_call",
-                "name": "github_list_files",
-                "arguments": "{}",
-                "call_id": "call-1",
-            }],
+            "output": [
+                {"type": "reasoning", "id": "reason-1", "summary": []},
+                {
+                    "type": "function_call",
+                    "name": "github_list_files",
+                    "arguments": "{}",
+                    "call_id": "call-1",
+                },
+            ],
             "usage": {"input_tokens": 10, "output_tokens": 5},
         }, 100)
         second = ({
@@ -563,6 +566,7 @@ class GitHubBridgeSafetyTests(unittest.TestCase):
         execute.assert_called_once_with("github_list_files", {})
         self.assertEqual(post.call_count, 2)
         second_payload = post.call_args_list[1].args[2]
+        self.assertEqual(second_payload["input"][1]["type"], "reasoning")
         self.assertEqual(second_payload["input"][-1]["type"], "function_call_output")
         self.assertIn("room.py", second_payload["input"][-1]["output"])
 
@@ -572,7 +576,7 @@ class GitHubBridgeSafetyTests(unittest.TestCase):
         first = ({
             "candidates": [{"content": {
                 "role": "model",
-                "parts": [{"functionCall": {"name": "github_list_files", "args": {}}}],
+                "parts": [{"functionCall": {"name": "github_list_files", "args": {}, "id": "gem-call-1"}}],
             }}],
             "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 5},
         }, 100)
@@ -598,6 +602,7 @@ class GitHubBridgeSafetyTests(unittest.TestCase):
         second_payload = post.call_args_list[1].args[2]
         self.assertEqual(second_payload["contents"][-1]["role"], "user")
         self.assertIn("functionResponse", second_payload["contents"][-1]["parts"][0])
+        self.assertEqual(second_payload["contents"][-1]["parts"][0]["functionResponse"]["id"], "gem-call-1")
 
     def test_tool_schemas_are_strict_for_openai_and_supported_for_gemini(self):
         import room
