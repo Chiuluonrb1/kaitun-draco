@@ -388,7 +388,7 @@ class VietnameseUnicodeAndChatDisplayTests(unittest.TestCase):
                 self.assertNotIn("�", saved)
 
 
-    def test_input_command_explains_native_termux_text_input_view(self):
+    def test_input_command_explains_telex_limitation_and_safe_workaround(self):
         import room
         from unittest.mock import patch
 
@@ -398,9 +398,10 @@ class VietnameseUnicodeAndChatDisplayTests(unittest.TestCase):
 
         self.assertEqual(len(notices), 1)
         self.assertEqual(notices[0][0], "SYSTEM")
-        self.assertIn("Text Input View", notices[0][1])
-        self.assertIn("Telex", notices[0][1])
-        self.assertIn("Không cần đổi ee thành ê", notices[0][1])
+        self.assertIn("replaceText", notices[0][1])
+        self.assertIn("Text Input View và termux-dialog cũng không khắc phục", notices[0][1])
+        self.assertIn("AI Room không tự thay 'ee' thành 'ê'", notices[0][1])
+        self.assertIn("sao chép đoạn đã hoàn chỉnh", notices[0][1])
 
     def test_ai_answers_capitalize_first_unicode_letter(self):
         import room
