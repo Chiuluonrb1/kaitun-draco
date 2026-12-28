@@ -158,6 +158,29 @@ class AIResponseParsingTests(unittest.TestCase):
         self.assertEqual(text, "Chào Đại ca")
         self.assertEqual((input_tokens, output_tokens), (80, 25))
 
+
+    def test_txt_export_writes_selected_ai_content_safely(self):
+        import room
+        import storage
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as temp:
+            db_path = Path(temp) / "room.sqlite3"
+            fake_room = Path(temp) / "room.py"
+            with patch.object(room, "__file__", str(fake_room)), \
+                 patch.object(storage, "DB_PATH", db_path):
+                storage.initialize()
+                storage.save_message("YOU", "Nội dung của Đại ca")
+                storage.save_message("GPT", "Ý kiến ChatGPT")
+                storage.save_message("GEMINI", "Ý kiến Gemini")
+                result = room.save_text_file("both ../ban_tong_hop")
+                self.assertIn("ban_tong_hop.txt", result)
+                target = Path(temp) / "exports" / "ban_tong_hop.txt"
+                saved = target.read_text(encoding="utf-8")
+                self.assertIn("Ý kiến ChatGPT", saved)
+                self.assertIn("Ý kiến Gemini", saved)
+                self.assertNotIn("Nội dung của Đại ca", saved)
+
     def test_gemini_includes_thinking_tokens_in_billed_output(self):
         import room
         text, input_tokens, output_tokens = room._extract_gemini({
