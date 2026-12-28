@@ -8,6 +8,8 @@ import urllib.request
 from pathlib import Path
 
 TOKEN_FILE = Path.home() / ".config" / "kaitun-draco-bridge" / "github_token"
+if not TOKEN_FILE.exists():
+    TOKEN_FILE = Path.home() / "kaitun-draco-bridge" / "config" / "github_token"
 REPO = "Chiuluonrb1/kaitun-draco"
 
 def main():
