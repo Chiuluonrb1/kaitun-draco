@@ -88,7 +88,7 @@ def read_token_file(path: Path) -> str:
         raise RuntimeError("Khong doc duoc file token.txt.") from exc
     if not token:
         raise RuntimeError("File token.txt dang trong.")
-    if "\\n" in token or "\\r" in token:
+    if "\n" in token or "\r" in token:
         raise RuntimeError("File phai chi chua mot dong token.")
     return token
 
