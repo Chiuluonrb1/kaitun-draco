@@ -75,6 +75,32 @@ class BudgetMigrationTests(unittest.TestCase):
         self.assertTrue(budget.release_rejected_call(reservation, 401))
         self.assertEqual(budget.get_status()["reserved_vnd"], 0)
 
+    def test_actual_cost_over_reservation_is_recorded_and_blocks_next_call(self):
+        self._configure()
+        budget.set_limit(1000)
+        reservation = budget.reserve_call(
+            "openai", "test-model", 0, 1
+        )
+        budget.mark_submitted(reservation)
+
+        # Simulate provider-reported usage much higher than the reservation.
+        actual_cost = budget.settle_call(reservation, 0, 100_000)
+        self.assertGreater(actual_cost, 1000)
+
+        status = budget.get_status()
+        self.assertTrue(status["over_budget"])
+        self.assertEqual(status["reserved_vnd"], 0)
+        with budget.connect() as conn:
+            usage = conn.execute(
+                "SELECT over_reservation FROM api_usage "
+                "WHERE reservation_id = ?", (reservation,)
+            ).fetchone()
+        self.assertEqual(usage["over_reservation"], 1)
+
+        # Actual overage is recorded; subsequent requests must be rejected.
+        with self.assertRaisesRegex(RuntimeError, "VUOT NGAN SACH"):
+            budget.reserve_call("openai", "test-model", 0, 1)
+
     def test_migrates_legacy_budget_v2_schema_without_dropping_rows(self):
         db = sqlite3.connect(budget.DB_PATH)
         db.executescript("""
