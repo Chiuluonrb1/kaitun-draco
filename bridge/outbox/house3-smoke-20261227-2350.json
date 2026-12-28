@@ -2,15 +2,15 @@
   "protocol": "kaitun-draco-bridge",
   "version": 1,
   "proposal_id": "house3-smoke-20261227-2350",
-  "tested_at_utc": "2026-12-27T20:30:56.288095+00:00",
-  "result": "failed",
+  "tested_at_utc": "2026-12-28T01:13:24.025995+00:00",
+  "result": "passed",
   "checks": [
     "manifest_valid",
     "source_branch_valid",
     "target_paths_allowlisted",
     "files_staged",
     "candidate_code_not_executed",
-    "Luau static compilation failed for chiuluonrb.kaitun-draco.lua"
+    "Luau static compilation passed for chiuluonrb.kaitun-draco.lua"
   ],
   "notes": [
     "Static checks only; candidate code was never executed.",
