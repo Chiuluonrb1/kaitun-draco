@@ -365,12 +365,13 @@ def ask_provider(provider: str) -> tuple[str, float]:
     else:
         raise ValueError("Nhà cung cấp AI không được hỗ trợ.")
 
-    # Reserve against the exact UTF-8 request body, plus protocol overhead.
-    # A byte-based token estimate is conservative for Vietnamese text.
+    # UTF-8 bytes provide a conservative input-token upper bound for text,
+    # with extra allowance for provider framing. Never clamp this estimate:
+    # budget._tokens() rejects oversized requests rather than under-reserving.
     request_bytes = len(json.dumps(
         estimate_payload, ensure_ascii=False
     ).encode("utf-8"))
-    estimate = min(10_000_000, request_bytes + 256)
+    estimate = request_bytes + 256
     reservation_id = budget.reserve_call(
         provider, model, estimate, MAX_OUTPUT_TOKENS
     )
