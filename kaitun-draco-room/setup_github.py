@@ -76,25 +76,20 @@ def save_token(token: str) -> None:
             pass
 
 
-def read_clipboard_token() -> str:
-    """Read a copied token without displaying it in the terminal."""
+def read_token_file(path: Path) -> str:
+    """Read a local token file without printing or uploading its contents."""
     try:
-        result = subprocess.run(
-            ["termux-clipboard-get"], check=True, capture_output=True,
-            text=True, encoding="utf-8", timeout=10,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise RuntimeError("Khong doc duoc clipboard. Can cai Termux:API.") from exc
-    token = result.stdout.strip()
-    try:
-        subprocess.run(
-            ["termux-clipboard-set", ""], check=False,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
-        )
-    except (OSError, subprocess.SubprocessError):
-        pass
+        if path.is_symlink() or not path.is_file():
+            raise RuntimeError("Khong tim thay file token.txt hoac file khong hop le.")
+        if path.stat().st_size > 8192:
+            raise RuntimeError("File token.txt qua lon; chi de mot dong token.")
+        token = path.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError) as exc:
+        raise RuntimeError("Khong doc duoc file token.txt.") from exc
     if not token:
-        raise RuntimeError("Clipboard dang trong; hay copy token truoc.")
+        raise RuntimeError("File token.txt dang trong.")
+    if "\\n" in token or "\\r" in token:
+        raise RuntimeError("File phai chi chua mot dong token.")
     return token
 
 
@@ -105,8 +100,8 @@ def main():
         help="Nhap va xac minh token moi; giu token cu neu xac minh that bai.",
     )
     parser.add_argument(
-        "--clipboard", action="store_true",
-        help="Doc token tu clipboard Termux, khong can dan vao o nhap an.",
+        "--file", type=Path,
+        help="Doc token tu file cuc bo (mac dinh: ~/storage/downloads/token.txt).",
     )
     args = parser.parse_args()
 
@@ -124,9 +119,10 @@ def main():
         token = TOKEN_FILE.read_text(encoding="utf-8").strip()
         print("Dang kiem tra token GitHub da luu. Dung --replace de thay token.")
     else:
-        if args.clipboard:
+        if args.file is not None or Path.home().joinpath("storage/downloads/token.txt").is_file():
+            token_path = args.file or Path.home() / "storage" / "downloads" / "token.txt"
             try:
-                token = read_clipboard_token()
+                token = read_token_file(token_path)
             except RuntimeError as exc:
                 print(str(exc))
                 return 1
@@ -144,6 +140,12 @@ def main():
 
     print("Da xac minh va luu token an toan trong Termux.")
     print("Token khong duoc hien thi, dong bo hoac ghi len GitHub.")
+    if 'token_path' in locals():
+        try:
+            token_path.unlink()
+            print("Da xoa file token.txt nguon sau khi luu an toan.")
+        except OSError:
+            print("CANH BAO: Hay tu xoa file token.txt trong Downloads.")
     return 0
 
 
