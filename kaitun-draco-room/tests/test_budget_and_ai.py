@@ -93,9 +93,20 @@ class BudgetMigrationTests(unittest.TestCase):
         self.assertTrue(status["over_budget"])
         self.assertEqual(status["reserved_vnd"], 0)
         with budget.connect() as conn:
-            usage = conn.execute(
-                "SELECT cost_vnd FROM api_usage "
+            ledger = conn.execute(
+                "SELECT state, cost_vnd FROM api_call_ledger "
                 "WHERE reservation_id = ?", (reservation,)
+            ).fetchone()
+        self.assertEqual(ledger["state"], "settled")
+        self.assertAlmostEqual(ledger["cost_vnd"], actual_cost)
+
+        # The legacy api_usage schema intentionally has no reservation_id.
+        # Verify the actual charge through the durable call ledger instead.
+        with budget.connect() as conn:
+            usage = conn.execute(
+                "SELECT cost_vnd FROM api_usage WHERE month = ? "
+                "AND provider = ? AND model = ?",
+                (budget.current_month(), "openai", "test-model"),
             ).fetchone()
         self.assertAlmostEqual(usage["cost_vnd"], actual_cost)
 
