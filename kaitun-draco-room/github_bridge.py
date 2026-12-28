@@ -101,10 +101,16 @@ def list_allowed_files() -> list[str]:
     )
 
 
-def read_allowed_file(path: str, max_chars: int = 24000) -> str:
+def read_allowed_file(path: str, start_line: int = 1, end_line: int = 300, max_chars: int = 24000) -> str:
     """Read one allowlisted source file; reject all other paths before network."""
     if not isinstance(path, str) or path not in ALLOWED_FILES:
         raise ValueError("Tu choi doc file ngoai danh sach cho phep.")
+    if (
+        isinstance(start_line, bool) or not isinstance(start_line, int) or start_line < 1
+        or isinstance(end_line, bool) or not isinstance(end_line, int)
+        or end_line < start_line or end_line - start_line > 299
+    ):
+        raise ValueError("Pham vi doc file phai nam trong toi da 300 dong.")
     if isinstance(max_chars, bool) or not isinstance(max_chars, int):
         raise ValueError("Gioi han doc file khong hop le.")
     max_chars = max(1000, min(max_chars, 24000))
@@ -120,9 +126,10 @@ def read_allowed_file(path: str, max_chars: int = 24000) -> str:
         content = base64.b64decode(data.get("content", "")).decode("utf-8")
     except (ValueError, UnicodeError) as exc:
         raise RuntimeError("Khong doc duoc tep UTF-8.") from exc
-    if len(content) > max_chars:
-        return content[:max_chars] + "\n\n[Da cat bot; hay doc pham vi nho hon.]"
-    return content
+    selected = "\\n".join(content.splitlines()[start_line - 1:end_line])
+    if len(selected) > max_chars:
+        return selected[:max_chars] + "\\n[Da cat bot; hay doc pham vi nho hon.]"
+    return selected
 
 
 def validate_patch(files: Mapping[str, str]) -> dict[str, bytes]:
@@ -229,12 +236,38 @@ def _read_branch_snapshot(head: str) -> dict[str, bytes]:
     return snapshot
 
 
-def commit_files(files: Mapping[str, str], message: str) -> str:
+def edit_and_commit(edits: list[dict[str, str]], message: str) -> str:
+    """Apply exact, unique text replacements to branch files and safely commit."""
+    if not isinstance(edits, list) or not edits or len(edits) > 12:
+        raise ValueError("Danh sach edit phai co tu 1 den 12 muc.")
+    head = verify_connection()
+    snapshot = _read_branch_snapshot(head)
+    changed: dict[str, str] = {}
+    for edit in edits:
+        if not isinstance(edit, dict) or set(edit) != {"path", "old", "new"}:
+            raise ValueError("Moi edit can path, old va new.")
+        path, old, new = edit["path"], edit["old"], edit["new"]
+        if not isinstance(path, str) or path not in ALLOWED_FILES:
+            raise ValueError("Tu choi edit file ngoai danh sach cho phep.")
+        if not isinstance(old, str) or not old or not isinstance(new, str):
+            raise ValueError("Noi dung edit khong hop le.")
+        if len(old.encode("utf-8")) > 16000 or len(new.encode("utf-8")) > 16000:
+            raise ValueError("Moi doan edit khong duoc vuot 16 KB.")
+        current = changed.get(path, snapshot.get(path, b"").decode("utf-8"))
+        if old not in current or current.count(old) != 1:
+            raise ValueError("Doan old phai xuat hien dung mot lan trong " + path)
+        changed[path] = current.replace(old, new, 1)
+    return commit_files(changed, message, expected_head=head)
+
+
+def commit_files(files: Mapping[str, str], message: str, expected_head: str | None = None) -> str:
     """Test the patch against the live branch snapshot, then commit to that branch only."""
     if not isinstance(message, str) or not message.strip() or len(message) > 120:
         raise ValueError("Commit message rong hoac qua dai.")
     clean = validate_patch(files)
     head = verify_connection()
+    if expected_head is not None and head != expected_head:
+        raise RuntimeError("Dau nhanh da thay doi; patch cu bi tu choi.")
     snapshot = _read_branch_snapshot(head)
     run_candidate_checks(clean, source_files=snapshot)
 

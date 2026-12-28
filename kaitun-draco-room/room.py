@@ -430,9 +430,24 @@ GITHUB_FUNCTIONS = [
      "description": "Liệt kê các file mã nguồn được phép trong repository Kaitun Draco trên nhánh bridge/kaitun-draco-room.",
      "parameters": {"type": "object", "properties": {}, "required": [], "additionalProperties": False}},
     {"name": "github_read_file",
-     "description": "Đọc một file nguồn trong danh sách cho phép. Ví dụ room.py hoặc tests/test_budget_and_ai.py.",
-     "parameters": {"type": "object", "properties": {"path": {"type": "string"}},
-                    "required": ["path"], "additionalProperties": False}},
+     "description": "Đọc tối đa 300 dòng của một file nguồn được phép. Truyền khoảng dòng để đọc file dài theo từng phần.",
+     "parameters": {"type": "object",
+                    "properties": {"path": {"type": "string"},
+                                   "start_line": {"type": "integer", "minimum": 1},
+                                   "end_line": {"type": "integer", "minimum": 1}},
+                    "required": ["path", "start_line", "end_line"], "additionalProperties": False}},
+    {"name": "github_edit_files",
+     "description": "Sửa file bằng các thay thế văn bản chính xác {path, old, new}; mỗi đoạn old phải khớp duy nhất. Tự chạy kiểm tra patch rồi commit lên bridge/kaitun-draco-room, không thể sửa main.",
+     "parameters": {"type": "object",
+                    "properties": {"message": {"type": "string"},
+                                   "edits": {"type": "array", "items": {
+                                       "type": "object",
+                                       "properties": {"path": {"type": "string"},
+                                                      "old": {"type": "string"},
+                                                      "new": {"type": "string"}},
+                                       "required": ["path", "old", "new"],
+                                       "additionalProperties": False}}},
+                    "required": ["message", "edits"], "additionalProperties": False}},
     {"name": "github_commit_patch",
      "description": "Gửi patch dưới dạng danh sách file {path, content}. Chỉ commit lên bridge/kaitun-draco-room sau allowlist, quét secret, compile và toàn bộ unittest trên đúng patch. Không thể sửa main.",
      "parameters": {"type": "object",
@@ -453,12 +468,21 @@ def _openai_tool_config():
              "strict": True} for item in GITHUB_FUNCTIONS]
 
 
+def _gemini_schema(value):
+    if isinstance(value, dict):
+        return {key: _gemini_schema(item) for key, item in value.items()
+                if key != "additionalProperties"}
+    if isinstance(value, list):
+        return [_gemini_schema(item) for item in value]
+    return value
+
+
 def _gemini_tool_config():
     return [{"functionDeclarations": [
         {"name": item["name"], "description": item["description"],
-         "parameters": {key: value for key, value in item["parameters"].items()
-                        if key != "additionalProperties"}} for item in GITHUB_FUNCTIONS
+         "parameters": _gemini_schema(item["parameters"])} for item in GITHUB_FUNCTIONS
     ]}]
+
 
 
 def _execute_github_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -470,9 +494,21 @@ def _execute_github_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]
             raise ValueError("Cong cu liet ke khong nhan tham so.")
         return {"branch": github_bridge.BRANCH, "files": github_bridge.list_allowed_files()}
     if name == "github_read_file":
-        if set(arguments) != {"path"}:
+        if set(arguments) != {"path", "start_line", "end_line"}:
             raise ValueError("Tham so doc file khong hop le.")
-        return {"path": arguments["path"], "content": github_bridge.read_allowed_file(arguments["path"])}
+        return {
+            "path": arguments["path"],
+            "start_line": arguments["start_line"],
+            "end_line": arguments["end_line"],
+            "content": github_bridge.read_allowed_file(
+                arguments["path"], arguments["start_line"], arguments["end_line"]
+            ),
+        }
+    if name == "github_edit_files":
+        if set(arguments) != {"message", "edits"}:
+            raise ValueError("Tham so edit file khong hop le.")
+        sha = github_bridge.edit_and_commit(arguments["edits"], arguments["message"])
+        return {"committed": True, "branch": github_bridge.BRANCH, "commit": sha}
     if name == "github_commit_patch":
         if set(arguments) != {"message", "files"}:
             raise ValueError("Tham so patch khong hop le.")

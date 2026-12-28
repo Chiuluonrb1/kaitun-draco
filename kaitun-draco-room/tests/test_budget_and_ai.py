@@ -481,6 +481,23 @@ class GitHubBridgeSafetyTests(unittest.TestCase):
                 "room.py": "TOKEN = 'github_pat_" + ("A" * 40) + "'\\n"
             })
 
+    def test_bridge_reader_rejects_invalid_line_ranges(self):
+        import github_bridge
+        with self.assertRaisesRegex(ValueError, "Pham vi doc file"):
+            github_bridge.read_allowed_file("room.py", 1, 1000)
+
+    def test_bridge_edit_rejects_ambiguous_old_text_before_network(self):
+        import github_bridge
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "tests").mkdir()
+            (root / "room.py").write_text("x = 1\\nx = 1\\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "khong duoc phep|old"):
+                github_bridge.edit_and_commit(
+                    [{"path": "room.py", "old": "x = 1", "new": "x = 2"}],
+                    "test",
+                )
+
     def test_bridge_reader_rejects_unlisted_paths_before_network(self):
         import github_bridge
         with self.assertRaisesRegex(ValueError, "ngoai danh sach"):
