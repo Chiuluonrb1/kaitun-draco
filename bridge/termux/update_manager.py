@@ -99,14 +99,21 @@ def content_path(path):
 
 def get_file(path, limit=MAX_BYTES):
     data = api(content_path(path))
-    if data.get("type") != "file" or data.get("size", limit + 1) > limit:
-        raise UpdateError("Remote item is not an allowed-size file: " + path)
+    if not isinstance(data, dict) or data.get("type") != "file":
+        raise UpdateError("Remote item is not a regular file: " + path)
+    size = data.get("size")
+    if isinstance(size, bool) or not isinstance(size, int) or size < 1 or size > limit:
+        raise UpdateError("Remote file has an invalid or oversized declared length: " + path)
+    encoded = data.get("content")
+    if not isinstance(encoded, str):
+        raise UpdateError("Remote file content is missing: " + path)
+    compact = "".join(encoded.split())
     try:
-        raw = base64.b64decode(data.get("content", ""), validate=False)
+        raw = base64.b64decode(compact, validate=True)
     except Exception:
-        raise UpdateError("Remote file has invalid Base64") from None
-    if not raw or len(raw) > limit:
-        raise UpdateError("Remote file is empty or oversized: " + path)
+        raise UpdateError("Remote file has invalid Base64: " + path) from None
+    if not raw or len(raw) != size:
+        raise UpdateError("Remote file length does not match its metadata: " + path)
     return raw
 
 def load_manifest(update_id):
