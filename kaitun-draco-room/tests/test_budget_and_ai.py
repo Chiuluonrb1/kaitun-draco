@@ -520,6 +520,92 @@ class GitHubBridgeSafetyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ngoai danh sach"):
             github_bridge.read_allowed_file("../main/README.md")
 
+    def test_openai_tool_loop_executes_github_function_and_returns_final_text(self):
+        import room
+
+        first = ({
+            "output": [{
+                "type": "function_call",
+                "name": "github_list_files",
+                "arguments": "{}",
+                "call_id": "call-1",
+            }],
+            "usage": {"input_tokens": 10, "output_tokens": 5},
+        }, 100)
+        second = ({
+            "output_text": "Đã kiểm tra xong.",
+            "usage": {"input_tokens": 20, "output_tokens": 8},
+        }, 100)
+        with (
+            patch.object(room, "_conversation", return_value=[{"role": "user", "content": "Rà repo"}]),
+            patch.object(room, "_post_json", side_effect=[first, second]) as post,
+            patch.object(room, "_execute_github_tool", return_value={"files": ["room.py"]}) as execute,
+            patch.object(room.budget, "reserve_call", return_value="reservation"),
+            patch.object(room.budget, "mark_submitted"),
+            patch.object(room.budget, "settle_call", return_value=0.25),
+        ):
+            answer, cost = room._run_provider_with_tools("openai", "test-key", "test-model")
+
+        self.assertEqual(answer, "Đã kiểm tra xong.")
+        self.assertEqual(cost, 0.5)
+        execute.assert_called_once_with("github_list_files", {})
+        self.assertEqual(post.call_count, 2)
+        second_payload = post.call_args_list[1].args[2]
+        self.assertEqual(second_payload["input"][-1]["type"], "function_call_output")
+        self.assertIn("room.py", second_payload["input"][-1]["output"])
+
+    def test_gemini_tool_loop_sends_function_response_and_returns_text(self):
+        import room
+
+        first = ({
+            "candidates": [{"content": {
+                "role": "model",
+                "parts": [{"functionCall": {"name": "github_list_files", "args": {}}}],
+            }}],
+            "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 5},
+        }, 100)
+        second = ({
+            "candidates": [{"content": {
+                "role": "model", "parts": [{"text": "Đã đọc xong."}],
+            }}],
+            "usageMetadata": {"promptTokenCount": 20, "candidatesTokenCount": 8},
+        }, 100)
+        with (
+            patch.object(room, "_conversation", return_value=[{"role": "user", "parts": [{"text": "Rà repo"}]}]),
+            patch.object(room, "_post_json", side_effect=[first, second]) as post,
+            patch.object(room, "_execute_github_tool", return_value={"files": ["room.py"]}) as execute,
+            patch.object(room.budget, "reserve_call", return_value="reservation"),
+            patch.object(room.budget, "mark_submitted"),
+            patch.object(room.budget, "settle_call", return_value=0.15),
+        ):
+            answer, cost = room._run_provider_with_tools("gemini", "test-key", "test-model")
+
+        self.assertEqual(answer, "Đã đọc xong.")
+        self.assertEqual(cost, 0.30)
+        execute.assert_called_once_with("github_list_files", {})
+        second_payload = post.call_args_list[1].args[2]
+        self.assertEqual(second_payload["contents"][-1]["role"], "user")
+        self.assertIn("functionResponse", second_payload["contents"][-1]["parts"][0])
+
+    def test_tool_schemas_are_strict_for_openai_and_supported_for_gemini(self):
+        import room
+
+        openai_tools = room._openai_tool_config()
+        self.assertTrue(openai_tools)
+        self.assertTrue(all(item["strict"] for item in openai_tools))
+        self.assertTrue(all(item["parameters"]["additionalProperties"] is False for item in openai_tools))
+
+        def check_no_additional_properties(value):
+            if isinstance(value, dict):
+                self.assertNotIn("additionalProperties", value)
+                for nested in value.values():
+                    check_no_additional_properties(nested)
+            elif isinstance(value, list):
+                for nested in value:
+                    check_no_additional_properties(nested)
+
+        check_no_additional_properties(room._gemini_tool_config())
+
     def test_github_tool_dispatch_rejects_unknown_tool(self):
         import room
         with self.assertRaisesRegex(ValueError, "khong duoc phep"):
