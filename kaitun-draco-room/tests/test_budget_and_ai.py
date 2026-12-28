@@ -154,6 +154,21 @@ class BudgetMigrationTests(unittest.TestCase):
 
 
 class AIResponseParsingTests(unittest.TestCase):
+    def test_storage_context_manager_closes_sqlite_connection(self):
+        import storage
+
+        original_path = storage.DB_PATH
+        with tempfile.TemporaryDirectory() as temp:
+            storage.DB_PATH = Path(temp) / "room.sqlite3"
+            try:
+                connection = None
+                with storage.connect() as connection:
+                    connection.execute("SELECT 1")
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    connection.execute("SELECT 1")
+            finally:
+                storage.DB_PATH = original_path
+
     def test_worker_calls_chatgpt_and_gemini_once_each(self):
         import queue
         import threading
