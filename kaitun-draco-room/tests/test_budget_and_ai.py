@@ -25,6 +25,14 @@ class BudgetMigrationTests(unittest.TestCase):
         budget.initialize()
         budget.configure_price("openai", "test-model", 0.10, 0.50, 30000)
 
+    def test_context_manager_closes_sqlite_connection(self):
+        budget.initialize()
+        connection = None
+        with budget.connect() as connection:
+            connection.execute("SELECT 1")
+        with self.assertRaises(sqlite3.ProgrammingError):
+            connection.execute("SELECT 1")
+
     def test_new_database_reserve_submit_and_settle(self):
         self._configure()
         reservation = budget.reserve_call(
