@@ -615,10 +615,12 @@ def handle_command(command: str) -> bool:
     if value == "/input":
         add_message(
             "SYSTEM",
-            "Nhập tiếng Việt Telex: vuốt thanh phím phụ (extra keys) của Termux sang trái để mở Text Input View. "
-            "Đây là ô nhập văn bản Android riêng; gõ tiếng Việt có dấu trong ô đó rồi dùng nút gửi/chèn của nó "
-            "để dán nguyên văn vào dòng chat. Sau đó nhấn Enter trong AI Room để gửi. "
-            "Không cần đổi ee thành ê thủ công. Nếu không thấy thanh phím phụ, bật Extra keys trong cài đặt Termux."
+            "Lỗi Telex trong Termux: đường nhập terminal hiện không xử lý đầy đủ thao tác thay chữ (replaceText) "
+            "mà Gboard Telex gửi sau khi gõ. Vì vậy, 'ee' có thể vẫn hiện thành 'ee' thay vì 'ê'. "
+            "Text Input View và termux-dialog cũng không khắc phục được lỗi này trên máy của Đại ca. "
+            "AI Room không tự thay 'ee' thành 'ê' vì sẽ làm sai tiếng Anh, tên riêng và lệnh. "
+            "Tạm thời hãy soạn nội dung trong ứng dụng có Telex hoạt động, sao chép đoạn đã hoàn chỉnh rồi dán vào AI Room. "
+            "Sửa tận gốc cần hỗ trợ InputConnection ở ứng dụng Termux; Python trong AI Room không thể tự xử lý thay."
         )
         return True
     if value == "/budget":
