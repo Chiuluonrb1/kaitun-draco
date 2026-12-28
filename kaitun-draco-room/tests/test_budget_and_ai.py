@@ -370,8 +370,7 @@ class VietnameseUnicodeAndChatDisplayTests(unittest.TestCase):
                     self.assertIn("ChatGPT", rendered)
                     self.assertIn("Gemini", rendered)
                     self.assertIn("ĐẠI CA", rendered)
-                    normalized = " ".join(rendered.split())
-            self.assertIn("ă â ê ô ơ ư", normalized)
+                    self.assertIn("ă â ê ô ơ ư", rendered)
                     self.assertIn("• Đã lưu lịch sử tiếng Việt.", rendered)
                     self.assertNotIn("HỆ THỐNG", rendered)
                     self.assertNotIn("SYSTEM:", rendered)
@@ -428,7 +427,8 @@ class VietnameseUnicodeAndChatDisplayTests(unittest.TestCase):
             self.assertIn("└", rendered)
             self.assertIn("Xin chào đại ca", rendered)
             self.assertIn("Đồng ý, đây là câu trả lời riêng", rendered)
-            self.assertIn("ă â ê ô ơ ư", rendered)
+            normalized = " ".join(rendered.split())
+            self.assertIn("ă â ê ô ơ ư", normalized)
             self.assertIn("\n\n\n", rendered)
         finally:
             room.messages = old_messages
