@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Guarded GitHub bridge for Kaitun Draco AI Room.
+
+Only writes to bridge/kaitun-draco-room. Never writes to main.
+The caller must provide a complete patch mapping after tests are run.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import subprocess
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Mapping
+
+REPO = "Chiuluonrb1/kaitun-draco"
+BRANCH = "bridge/kaitun-draco-room"
+TOKEN_FILE = Path.home() / ".config" / "kaitun-draco-bridge" / "github_token"
+PROJECT_PREFIX = "kaitun-draco-room/"
+ALLOWED_FILES = {
+    "budget.py", "budget_v2.py", "room.py", "secrets_store.py",
+    "setup_keys.py", "storage.py", "ui_test.py", "sync.py",
+    "github_bridge.py", "setup_github.py",
+    "tests/test_budget_and_ai.py",
+}
+SECRET_PATTERNS = (
+    re.compile(r"sk-[A-Za-z0-9_-]{20,}"),
+    re.compile(r"AIza[0-9A-Za-z_-]{30,}"),
+    re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"),
+)
+
+def read_token() -> str:
+    if TOKEN_FILE.is_symlink() or not TOKEN_FILE.is_file():
+        raise RuntimeError("Chua co GitHub token. Chay: python setup_github.py")
+    token = TOKEN_FILE.read_text(encoding="utf-8").strip()
+    if not token or len(token) > 4096:
+        raise RuntimeError("GitHub token rong hoac khong hop le.")
+    return token
+
+def _api(method: str, path: str, payload=None):
+    body = None if payload is None else json.dumps(payload).encode("utf-8")
+    request = urllib.request.Request(
+        "https://api.github.com/" + path.lstrip("/"),
+        data=body,
+        method=method,
+        headers={
+            "Authorization": "Bearer " + read_token(),
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "Kaitun-Draco-Room-Guarded-Bridge",
+            "Content-Type": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            raw = response.read(2_000_000)
+            if len(raw) >= 2_000_000:
+                raise RuntimeError("GitHub response vuot gioi han.")
+            return json.loads(raw.decode("utf-8")) if raw else {}
+    except urllib.error.HTTPError as exc:
+        detail = exc.read(1000).decode("utf-8", errors="replace")
+        raise RuntimeError("GitHub HTTP %s: %s" % (exc.code, detail[:400])) from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise RuntimeError("Khong ket noi duoc GitHub.") from exc
+
+def _repo_path(suffix: str) -> str:
+    owner, name = REPO.split("/", 1)
+    return "repos/%s/%s/%s" % (owner, name, suffix.lstrip("/"))
+
+def verify_connection() -> str:
+    """Verify token can read the exact repository and target branch."""
+    repo = _api("GET", _repo_path(""))
+    if repo.get("full_name", "").lower() != REPO.lower():
+        raise RuntimeError("Token khong truy cap dung repository.")
+    branch = _api("GET", _repo_path("branches/" + urllib.parse.quote(BRANCH, safe="/")))
+    head = branch.get("commit", {}).get("sha")
+    if not isinstance(head, str) or len(head) != 40:
+        raise RuntimeError("Khong doc duoc dau nhanh muc tieu.")
+    return head
+
+def validate_patch(files: Mapping[str, str]) -> dict[str, bytes]:
+    if not isinstance(files, Mapping) or not files:
+        raise ValueError("Patch rong.")
+    clean: dict[str, bytes] = {}
+    for name, content in files.items():
+        if not isinstance(name, str) or name not in ALLOWED_FILES:
+            raise ValueError("Tu choi file ngoai danh sach cho phep: " + str(name))
+        if not isinstance(content, str):
+            raise ValueError("Noi dung file phai la UTF-8 text.")
+        raw = content.encode("utf-8")
+        if len(raw) > 900_000:
+            raise ValueError("File qua lon: " + name)
+        decoded = content
+        if any(pattern.search(decoded) for pattern in SECRET_PATTERNS):
+            raise ValueError("Phat hien chuoi giong secret trong " + name)
+        if name.endswith(".py"):
+            compile(decoded, name, "exec")
+        clean[PROJECT_PREFIX + name] = raw
+    return clean
+
+def run_offline_checks() -> None:
+    """Compile project Python files and run the offline unittest suite."""
+    root = Path(__file__).resolve().parent
+    py_files = sorted(root.glob("*.py"))
+    subprocess.run(
+        [os.environ.get("PYTHON", "python"), "-m", "py_compile",
+         *[str(path) for path in py_files]],
+        cwd=root, check=True, timeout=90,
+    )
+    subprocess.run(
+        [os.environ.get("PYTHON", "python"), "-m", "unittest",
+         "discover", "-s", "tests", "-v"],
+        cwd=root, check=True, timeout=180,
+    )
+
+def commit_files(files: Mapping[str, str], message: str) -> str:
+    """Test, then atomically commit an allowlisted patch to the fixed branch."""
+    if not isinstance(message, str) or not message.strip() or len(message) > 120:
+        raise ValueError("Commit message rong hoac qua dai.")
+    clean = validate_patch(files)
+    run_offline_checks()
+
+    # Read the current head immediately before building the commit.
+    head = verify_connection()
+    branch = _api("GET", _repo_path("git/ref/heads/" + urllib.parse.quote(BRANCH, safe="/")))
+    if branch.get("object", {}).get("sha") != head:
+        raise RuntimeError("Dau nhanh thay doi; dung commit de tranh ghi de.")
+
+    blobs = []
+    for path, raw in clean.items():
+        blob = _api("POST", _repo_path("git/blobs"), {
+            "content": base64.b64encode(raw).decode("ascii"),
+            "encoding": "base64",
+        })
+        blobs.append({"path": path, "mode": "100644", "type": "blob", "sha": blob["sha"]})
+
+    base_tree = _api("GET", _repo_path("git/commits/" + head)).get("tree", {}).get("sha")
+    if not base_tree:
+        raise RuntimeError("Khong doc duoc tree goc.")
+    tree = _api("POST", _repo_path("git/trees"), {
+        "base_tree": base_tree, "tree": blobs,
+    })
+    commit = _api("POST", _repo_path("git/commits"), {
+        "message": message.strip(),
+        "tree": tree["sha"],
+        "parents": [head],
+    })
+    result = _api("PATCH", _repo_path("git/refs/heads/" + urllib.parse.quote(BRANCH, safe="/")), {
+        "sha": commit["sha"], "force": False,
+    })
+    if result.get("object", {}).get("sha") != commit["sha"]:
+        raise RuntimeError("GitHub chua xac nhan cap nhat nhanh.")
+    return commit["sha"]
