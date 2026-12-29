@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import queue
+from concurrent.futures import ThreadPoolExecutor
 import re
 import os
 import shutil
@@ -72,6 +73,8 @@ task_queue: queue.Queue[str | None] = queue.Queue()
 stop_event = threading.Event()
 app: Application | None = None
 chat_box: TextArea | None = None
+message_view: Window | None = None
+follow_latest = True
 worker_thread: threading.Thread | None = None
 
 
@@ -249,8 +252,10 @@ def render_messages():
         result.append(("", "\n\n"))
     return result
 
-def message_cursor_position() -> Point:
-    """Keep the message viewport anchored at the newest logical line."""
+def message_cursor_position() -> Point | None:
+    """Follow new messages only while the user has not scrolled into history."""
+    if not follow_latest:
+        return None
     plain_text = "".join(fragment[1] for fragment in render_messages())
     last_line = plain_text.rsplit("\n", 1)[-1]
     return Point(x=len(last_line), y=plain_text.count("\n"))
@@ -917,14 +922,13 @@ def run_group_turn(prompt: str, max_rounds: int = 3) -> None:
     if stop_event.is_set():
         return
 
-    gpt_raw, gpt_cloud = _ask_group_provider(ask_chatgpt, "openai", "GPT")
-    if stop_event.is_set():
-        if gpt_cloud and gpt_raw is not None:
-            visible = _save_generated_files(gpt_raw, "GPT")
-            add_message("GPT", visible or "(ChatGPT đã xuất tệp ở mục bên dưới.)")
-        return
-
-    gemini_raw, gemini_cloud = _ask_group_provider(ask_gemini, "gemini", "GEMINI")
+    # Call both cloud providers at the same time; one slow endpoint must not
+    # make the other AI wait. Each provider still has its own local fallback.
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="kaitun-provider") as pool:
+        gpt_future = pool.submit(_ask_group_provider, ask_chatgpt, "openai", "GPT")
+        gemini_future = pool.submit(_ask_group_provider, ask_gemini, "gemini", "GEMINI")
+        gpt_raw, gpt_cloud = gpt_future.result()
+        gemini_raw, gemini_cloud = gemini_future.result()
     if gpt_cloud and gpt_raw is not None:
         visible = _save_generated_files(gpt_raw, "GPT")
         add_message("GPT", visible or "(ChatGPT đã xuất tệp ở mục bên dưới.)")
@@ -937,10 +941,17 @@ def run_group_turn(prompt: str, max_rounds: int = 3) -> None:
     if gpt_raw is None or gemini_raw is None:
         return
     if not (gpt_cloud and gemini_cloud):
+        local_roles = []
+        if not gpt_cloud:
+            local_roles.append("ChatGPT")
+        if not gemini_cloud:
+            local_roles.append("Gemini")
         add_message(
             "SYSTEM",
-            "Đã chuyển vai bị lỗi sang AI cục bộ. Bỏ qua phản biện chéo ở lượt này "
-            "vì cần cả hai dịch vụ cloud hoạt động; câu trả lời local không phải GPT/Gemini cloud."
+            "Lượt này chưa thể phản biện chéo: " + ", ".join(local_roles)
+            + " không kết nối được dịch vụ cloud nên đã trả lời bằng model cục bộ. "
+            "Câu trả lời local được giữ riêng và không được ghi nhãn là GPT/Gemini cloud. "
+            "Kiểm tra model/API key/kết nối bằng /status; không tự gọi lại để tránh phát sinh phí."
         )
         return
 
@@ -1652,21 +1663,19 @@ def send_message() -> None:
     if len(value) > 6000:
         add_message("SYSTEM", "Tin nhắn quá dài. Giới hạn hiện tại là 6.000 ký tự.")
         return
-    if task_queue.unfinished_tasks > 0:
-        add_message(
-            "SYSTEM",
-            "Đợi ChatGPT và Gemini trả lời xong rồi gửi tin tiếp theo nhé."
-        )
-        return
-
     chat_box.text = ""
     add_message("YOU", value)
     task_queue.put(value)
-    add_message("SYSTEM", "Đã nhận tin. ChatGPT và Gemini đang lần lượt phản hồi...")
+    add_message(
+        "SYSTEM",
+        "Đã nhận tin và xếp hàng. ChatGPT/Gemini xử lý lần lượt từng lượt; "
+        "mày vẫn có thể gửi tin tiếp theo trong lúc chờ."
+    )
 
 
 def build_app() -> Application:
-    global chat_box
+    global chat_box, message_view, follow_latest
+    follow_latest = True
     chat_box = TextArea(
         height=3,
         prompt="Đại ca: ",
@@ -1681,6 +1690,7 @@ def build_app() -> Application:
         ),
         wrap_lines=True,
         always_hide_cursor=True,
+        allow_scroll_beyond_bottom=True,
     )
     style = Style.from_dict({
         "you": "bold #00ffff",
@@ -1709,6 +1719,51 @@ def build_app() -> Application:
     def exit_ctrl_c(event):
         event.app.exit()
 
+    def scroll_history(delta: int) -> None:
+        global follow_latest
+        if message_view is None:
+            return
+        follow_latest = False
+        current = int(getattr(message_view, "vertical_scroll", 0) or 0)
+        message_view.vertical_scroll = max(0, current + delta)
+        event_app = app
+        if event_app is not None:
+            event_app.invalidate()
+
+    @key_bindings.add("pageup")
+    def history_page_up(event):
+        height = max(5, int(getattr(message_view, "height", 15) or 15))
+        scroll_history(-height)
+
+    @key_bindings.add("pagedown")
+    def history_page_down(event):
+        height = max(5, int(getattr(message_view, "height", 15) or 15))
+        scroll_history(height)
+
+    @key_bindings.add("c-up")
+    def history_line_up(event):
+        scroll_history(-3)
+
+    @key_bindings.add("c-down")
+    def history_line_down(event):
+        scroll_history(3)
+
+    @key_bindings.add("home")
+    def history_to_top(event):
+        global follow_latest
+        follow_latest = False
+        if message_view is not None:
+            message_view.vertical_scroll = 0
+        event.app.invalidate()
+
+    @key_bindings.add("end")
+    def history_to_latest(event):
+        global follow_latest
+        follow_latest = True
+        if message_view is not None:
+            message_view.vertical_scroll = 10**9
+        event.app.invalidate()
+
     @key_bindings.add("enter")
     def enter_message(event):
         send_message()
@@ -1718,6 +1773,7 @@ def build_app() -> Application:
         key_bindings=key_bindings,
         style=style,
         full_screen=True,
+        mouse_support=True,
     )
 
 
