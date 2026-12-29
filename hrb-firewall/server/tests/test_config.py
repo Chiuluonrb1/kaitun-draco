@@ -8,7 +8,7 @@ def production_settings(**overrides):
         "environment": "production",
         "jwt_secret": "a" * 48,
         "encryption_key": "b" * 48,
-        "database_url": "postgresql+psycopg://hrb:strong@db:5432/hrb",
+        "database_url": "postgresql+psycopg://hrb:" + ("d" * 40) + "@db:5432/hrb",
         "token_ttl_seconds": 900,
         "cors_origins": "https://admin.example.com",
     }
@@ -35,6 +35,8 @@ def test_production_rejects_reused_keys():
 
 
 def test_production_rejects_sqlite_and_http_cors():
+    with pytest.raises(RuntimeError):
+        production_settings(database_url="postgresql+psycopg://hrb:REPLACE_WITH_A_LONG_RANDOM_PASSWORD@db:5432/hrb").validate_for_startup()
     with pytest.raises(RuntimeError):
         production_settings(database_url="sqlite:///./test.db").validate_for_startup()
     with pytest.raises(RuntimeError):

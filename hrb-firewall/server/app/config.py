@@ -1,4 +1,5 @@
 import hmac
+from urllib.parse import urlsplit
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -28,8 +29,15 @@ class Settings(BaseSettings):
                 raise RuntimeError("HRB_ENCRYPTION_KEY must be a unique random value of at least 32 bytes")
             if hmac.compare_digest(jwt_value, encryption_value):
                 raise RuntimeError("JWT and encryption keys must be different")
-            if not self.database_url.startswith("postgresql+psycopg://") or "CHANGE_ME" in self.database_url.upper():
-                raise RuntimeError("Production requires a configured PostgreSQL+psycopg database URL")
+            database = urlsplit(self.database_url)
+            database_password = database.password or ""
+            if (
+                database.scheme != "postgresql+psycopg"
+                or not database.hostname
+                or len(database_password) < 32
+                or any(marker in database_password.upper() for marker in placeholders)
+            ):
+                raise RuntimeError("Production requires PostgreSQL+psycopg with a unique password of at least 32 characters")
             if self.token_ttl_seconds > 1800 or self.token_ttl_seconds < 300:
                 raise RuntimeError("Production access token TTL must be between 300 and 1800 seconds")
             origins = [item.strip() for item in self.cors_origins.split(",") if item.strip()]
