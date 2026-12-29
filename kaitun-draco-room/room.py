@@ -1367,6 +1367,56 @@ def _clear_all_chat_messages() -> None:
     # Keep the transcript truly empty; do not append a confirmation row.
 
 
+def _open_vietnamese_dialog() -> None:
+    """Use Android's native text dialog so Gboard can compose Vietnamese accents."""
+    if chat_box is None:
+        add_message("SYSTEM", "Ô nhập tin nhắn chưa sẵn sàng.")
+        return
+    try:
+        result = subprocess.run(
+            ["termux-dialog", "text", "-t", "Nhập tin nhắn tiếng Việt"],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+        )
+    except FileNotFoundError:
+        add_message(
+            "SYSTEM",
+            "Thiếu termux-dialog. Cài Termux:API và ứng dụng Termux:API, "
+            "sau đó mở lại Termux."
+        )
+        return
+    except subprocess.TimeoutExpired:
+        add_message("SYSTEM", "Hộp nhập tiếng Việt đã hết thời gian chờ.")
+        return
+    if result.returncode != 0 or not result.stdout.strip():
+        add_message("SYSTEM", "Không nhận được nội dung từ hộp nhập tiếng Việt.")
+        return
+    try:
+        payload = json.loads(result.stdout)
+    except (TypeError, json.JSONDecodeError):
+        add_message("SYSTEM", "Termux:API trả dữ liệu không hợp lệ.")
+        return
+    if payload.get("code") != 0:
+        add_message("SYSTEM", "Đại ca đã hủy hộp nhập tiếng Việt.")
+        return
+    text = payload.get("text")
+    if not isinstance(text, str) or not text.strip():
+        add_message("SYSTEM", "Hộp nhập tiếng Việt đang để trống.")
+        return
+    chat_box.text = unicodedata.normalize("NFC", text.strip())
+    if app is not None:
+        try:
+            app.invalidate()
+        except Exception:
+            pass
+    add_message(
+        "SYSTEM",
+        "Đã đưa nội dung có dấu vào ô chat. Kiểm tra lại rồi nhấn Enter để gửi."
+    )
+
+
 def handle_command(command: str) -> bool:
     value = command.strip().lower()
     if value in ("/exit", "/quit"):
@@ -1390,12 +1440,7 @@ def handle_command(command: str) -> bool:
         _clear_all_chat_messages()
         return True
     if value == "/tiengviet":
-        add_message(
-            "SYSTEM",
-            "Đã bật chuẩn hóa Unicode tiếng Việt (NFC). Nội dung có dấu sẽ được giữ nguyên. "
-            "Nếu bàn phím gửi chữ không dấu hoặc 'ee' thay cho 'ê', ứng dụng không thể tự "
-            "đoán dấu chính xác; hãy chuyển Gboard sang Tiếng Việt hoặc dán đoạn đã gõ có dấu."
-        )
+        _open_vietnamese_dialog()
         return True
     if value == "/help":
         add_message(
@@ -1504,7 +1549,8 @@ def send_message() -> None:
         return
 
     if value.startswith("/") and handle_command(value):
-        chat_box.text = ""
+        if value != "/tiengviet":
+            chat_box.text = ""
         return
     if len(value) > 6000:
         add_message("SYSTEM", "Tin nhắn quá dài. Giới hạn hiện tại là 6.000 ký tự.")
