@@ -66,8 +66,8 @@ class OfflineStartupDiagnosticsTests(unittest.TestCase):
                     60,
                 )
             command = popen.call_args.args[0]
-            self.assertEqual(command[command.index("-b") + 1], "128")
-            self.assertEqual(command[command.index("-ub") + 1], "64")
+            self.assertEqual(command[command.index("-b") + 1], "32")
+            self.assertEqual(command[command.index("-ub") + 1], "16")
             self.assertIn("--parallel", command)
             self.assertEqual(command[command.index("--parallel") + 1], "1")
 
