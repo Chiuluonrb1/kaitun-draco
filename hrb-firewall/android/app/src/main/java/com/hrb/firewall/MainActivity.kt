@@ -93,7 +93,7 @@ class MainActivity : Activity() {
             }
         }
         val share = Button(this).apply {
-            text = "Xin quyền chia sẻ màn hình"
+            text = "Kiểm tra quyền MediaProjection (chưa truyền video)"
             setOnClickListener {
                 val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                 startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_CAPTURE)
