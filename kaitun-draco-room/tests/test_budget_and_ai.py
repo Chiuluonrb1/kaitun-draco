@@ -1327,6 +1327,9 @@ class TermuxSourceZipTests(unittest.TestCase):
             (home / "project" / ".env").write_text("API_KEY=do-not-export", encoding="utf-8")
             (home / "project" / "github_token.txt").write_text("secret-token", encoding="utf-8")
             (home / "project" / "room.sqlite3").write_bytes(b"private-db")
+            (home / "project" / "appsettings.json").write_text(
+                '{"api_key": "this-is-a-private-secret-value"}', encoding="utf-8"
+            )
             (home / "storage" / "downloads").mkdir(parents=True)
 
             with patch.object(Path, "home", return_value=home), patch.object(
@@ -1342,4 +1345,5 @@ class TermuxSourceZipTests(unittest.TestCase):
                 self.assertFalse(any(name.endswith(".env") for name in names))
                 self.assertFalse(any("token" in name.lower() for name in names))
                 self.assertFalse(any(name.endswith(".sqlite3") for name in names))
+                self.assertNotIn("project/appsettings.json", names)
             add_message.assert_called_once()
