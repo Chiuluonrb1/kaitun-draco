@@ -196,6 +196,97 @@ def show_tools() -> None:
     print(f"[CÓ] Hệ điều hành: {sys.platform}")
 
 
+def show_hrb_firewall() -> None:
+    """Open the HRB Firewall project manager; never starts background services."""
+    workspace = HOME / "hrb-firewall"
+    title("HRB FIREWALL")
+    print("CẤU HÌNH ĐÃ CHỐT: DEEP SCAN • MULTI ADMIN")
+    print("Nền tảng: Android + iOS + HRB Private Server")
+    print(f"Workspace: {workspace}")
+    print()
+    while True:
+        print("1. Kiểm tra trạng thái dự án")
+        print("2. Khởi tạo cấu trúc dự án (không ghi đè file)")
+        print("3. Xem kế hoạch và giới hạn nền tảng")
+        print("4. Mở thư mục dự án")
+        print("0. Quay lại Control Center")
+        try:
+            choice = input("\nHRB Firewall > ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return
+        if choice == "0":
+            return
+        if choice == "1":
+            title("TRẠNG THÁI HRB FIREWALL")
+            paths = [
+                ("Android app", workspace / "android"),
+                ("iOS app", workspace / "ios"),
+                ("Private Server", workspace / "server"),
+                ("Admin Dashboard", workspace / "dashboard"),
+                ("Tài liệu", workspace / "docs"),
+                ("Cấu hình dự án", workspace / "README.md"),
+            ]
+            for label, path in paths:
+                print(f"[{'CÓ' if path.exists() else 'CHƯA CÓ'}] {label}: {path}")
+            print("\nChưa có thành phần nào được báo là hoàn thành chỉ dựa trên thư mục.")
+        elif choice == "2":
+            title("KHỞI TẠO WORKSPACE")
+            directories = [
+                workspace / "android",
+                workspace / "ios",
+                workspace / "server",
+                workspace / "dashboard",
+                workspace / "docs",
+            ]
+            try:
+                for directory in directories:
+                    directory.mkdir(parents=True, exist_ok=True)
+                readme = workspace / "README.md"
+                if not readme.exists():
+                    readme.write_text(
+                        "# HRB Firewall\\n\\n"
+                        "- Antivirus: Deep Scan\\n"
+                        "- Admin model: Multi Admin (Owner approval, MFA, RBAC)\\n"
+                        "- Platforms: Android, iOS, HRB Private Server\\n"
+                        "- Screen sharing: explicit OS consent, visible session, revocable access\\n"
+                        "- Android: Kotlin, VPNService, MediaProjection\\n"
+                        "- iOS: Swift, Network Extension entitlement, ReplayKit\\n"
+                        "- Server: FastAPI, PostgreSQL, Redis, WebRTC\\n\\n"
+                        "This is a project workspace, not a completed security product.\\n",
+                        encoding="utf-8",
+                    )
+                print(f"[THÀNH CÔNG] Workspace sẵn sàng: {workspace}")
+                print("Không ghi đè file đã tồn tại; không cài daemon hoặc tự chạy nền.")
+            except OSError as exc:
+                print(f"[LỖI] Không tạo được workspace: {exc}")
+        elif choice == "3":
+            title("KẾ HOẠCH HRB FIREWALL")
+            print("ANDROID : Kotlin | VPNService | Deep Scan APK/tệp được cấp quyền | MediaProjection")
+            print("iOS     : Swift | Network Extension khi được Apple cấp entitlement | ReplayKit")
+            print("SERVER  : FastAPI | PostgreSQL | Redis | xác thực thiết bị | MFA/RBAC | audit log")
+            print("DASHBOARD: React/TypeScript | thiết bị | cảnh báo | firewall | phiên chia sẻ")
+            print()
+            print("BẮT BUỘC: người dùng tự cấp quyền chia sẻ màn hình qua hệ điều hành.")
+            print("Không quét toàn bộ sandbox ứng dụng iOS; không có antivirus nào bảo đảm 100%.")
+            print("Mục này quản lý workspace; chưa tự cài APK, cấp quyền iOS hay triển khai VPS.")
+        elif choice == "4":
+            if not workspace.exists():
+                print(f"Chưa có thư mục. Chọn mục 2 để khởi tạo: {workspace}")
+            else:
+                opener = shutil.which("termux-open")
+                if opener:
+                    try:
+                        subprocess.Popen([opener, str(workspace)])
+                        print("Đã yêu cầu Termux mở thư mục HRB Firewall.")
+                    except OSError as exc:
+                        print(f"Không mở được thư mục: {exc}")
+                else:
+                    print(f"Đường dẫn thư mục: {workspace}")
+        else:
+            print("Lựa chọn không hợp lệ.")
+
+
 def wait_key() -> None:
     try:
         input("\nNhấn Enter để quay lại...")
@@ -205,7 +296,7 @@ def wait_key() -> None:
 
 def main() -> int:
     actions = {"1": show_device, "2": show_projects, "3": run_room,
-               "4": show_github_status, "5": show_home_files, "6": show_tools}
+               "4": show_github_status, "5": show_home_files, "6": show_tools, "7": show_hrb_firewall}
     while True:
         print()
         print(color("╔══════════════════════════════════════╗", "35"))
@@ -218,6 +309,7 @@ def main() -> int:
         print("4. Kiểm tra GitHub/Git cục bộ (chỉ đọc)")
         print("5. Xem thư mục Home")
         print("6. Kiểm tra công cụ Termux")
+        print("7. HRB Firewall (Deep Scan / Multi Admin / Android / iOS / Server)")
         print("0. Thoát")
         try:
             choice = input("\nChọn chức năng: ").strip()
