@@ -1,0 +1,89 @@
+package com.hrb.firewall
+
+import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.os.Build
+import java.io.File
+import java.io.FileInputStream
+import java.security.MessageDigest
+
+/** Local inventory/static heuristic scanner; it does not claim malware certainty. */
+class ApkScanEngine(private val context: Context) {
+    private val suspiciousPermissions = setOf(
+        "android.permission.READ_SMS", "android.permission.RECEIVE_SMS",
+        "android.permission.SEND_SMS", "android.permission.READ_CALL_LOG",
+        "android.permission.WRITE_CALL_LOG", "android.permission.RECORD_AUDIO",
+        "android.permission.CAMERA", "android.permission.READ_CONTACTS",
+        "android.permission.REQUEST_INSTALL_PACKAGES", "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.BIND_ACCESSIBILITY_SERVICE"
+    )
+
+    @Suppress("DEPRECATION")
+    fun deepScanInstalledApps(): ScanSummary {
+        val flags = PackageManager.GET_PERMISSIONS or
+            if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else 0
+        val packages = context.packageManager.getInstalledPackages(flags)
+        val findings = packages.map { inspect(it) }
+        return ScanSummary(
+            scanned = findings.size,
+            readable = findings.count { it.scanStatus == "scanned" },
+            highRisk = findings.count { it.risk == "high" },
+            mediumRisk = findings.count { it.risk == "medium" },
+            findings = findings
+        )
+    }
+
+    private fun inspect(info: PackageInfo): ScanFinding {
+        val appInfo = info.applicationInfo
+        val label = runCatching { context.packageManager.getApplicationLabel(appInfo).toString() }
+            .getOrDefault(info.packageName)
+        val reasons = mutableListOf<String>()
+        val isSystem = appInfo.flags and ApplicationInfo.FLAG_SYSTEM != 0
+        val requested = info.requestedPermissions?.toSet().orEmpty()
+        val sensitive = requested.intersect(suspiciousPermissions)
+        if (sensitive.size >= 5) reasons += "Requests many sensitive permissions (${sensitive.size})"
+        if ("android.permission.REQUEST_INSTALL_PACKAGES" in sensitive) reasons += "Can request installation of other packages"
+        if ("android.permission.SYSTEM_ALERT_WINDOW" in sensitive) reasons += "Requests display-over-other-apps capability"
+        if ("android.permission.RECORD_AUDIO" in sensitive && "android.permission.CAMERA" in sensitive) {
+            reasons += "Requests both microphone and camera"
+        }
+        val apk = appInfo.sourceDir?.let(::File)
+        val apkHash = apk?.takeIf { it.isFile && it.canRead() }?.let { sha256(it) }
+        val signerHash = if (Build.VERSION.SDK_INT >= 28) {
+            info.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray()?.let(::sha256)
+        } else null
+        if (apkHash == null) reasons += "APK file is not readable by HRB under Android sandbox rules"
+        val risk = when {
+            reasons.size >= 3 -> "high"
+            reasons.isNotEmpty() -> "medium"
+            else -> "low"
+        }
+        return ScanFinding(
+            packageName = info.packageName,
+            appLabel = label,
+            apkSha256 = apkHash,
+            signerSha256 = signerHash,
+            risk = if (isSystem && risk == "high") "medium" else risk,
+            reasons = reasons,
+            scanStatus = if (apkHash != null) "scanned" else "partial"
+        )
+    }
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        FileInputStream(file).use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun sha256(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+}

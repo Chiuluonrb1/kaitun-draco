@@ -1,12 +1,22 @@
-# Android client — planned implementation
+# Android client — early functional foundation
 
-Target: Kotlin, Android 11+ initially.
+Target: Kotlin, Android 11+ (minSdk 30), compile SDK 35.
 
-Planned modules:
-- Foreground VPNService for network filtering, with explicit Android VPN consent.
-- Deep Scan for user-accessible files and APKs: hash/signature checks, static heuristics, and clearly explained limits.
-- MediaProjection screen broadcast, started only by the device user via the Android system prompt; persistent foreground notification; immediate stop/revoke handling.
-- Device enrollment using short-lived one-time tokens; credentials stored with Android Keystore.
-- No hidden capture, no background screen recording, and no automatic restart after consent is revoked.
+## Implemented in this source milestone
+- Native Android application entry point and Gradle project.
+- Local installed-package inventory and static APK checks: SHA-256 of readable APKs, signing-certificate digest where available, requested-permission heuristics, and partial/unreadable status.
+- User-started MediaProjection permission flow with persistent foreground notification and immediate stop handling.
+- The MediaProjection test service discards frames locally. **It does not send or save screen images and is not yet a remote live-view feature.**
 
-This directory is a platform specification, not a built APK. Android SDK/Gradle build and device testing are still required.
+## Not yet implemented
+- VPNService packet processing/forwarding and firewall rules. The app deliberately does not establish a dummy VPN that would break internet connectivity.
+- Signed malware definition updates, cloud reputation, behavioral monitoring, quarantine, or a claim of complete malware detection.
+- Secure device enrollment client integration and WebRTC streaming.
+- App signing, release APK, and physical-device QA.
+
+## Important Android limits
+- QUERY_ALL_PACKAGES is restricted by Google Play policy and must be justified for distribution.
+- Android may deny access to some installed APK paths; those appear as partial results.
+- MediaProjection requires a fresh OS consent and a visible foreground notification. Stopping/revoking the session ends capture; it is not silently restarted.
+
+Build in Android Studio with JDK 17 and Android SDK Platform 35.

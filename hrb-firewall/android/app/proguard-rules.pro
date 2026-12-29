@@ -1,0 +1,1 @@
+-keep class com.hrb.firewall.** extends android.app.Service { *; }
