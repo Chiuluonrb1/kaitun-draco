@@ -380,7 +380,7 @@ class GPTGeminiDebateTests(unittest.TestCase):
 
     def test_file_block_parser_extracts_filename_and_content(self):
         import room
-        answer = "Đây là file.\\n<<FILE: hello.py>>\\nprint('xin chào')\\n<<END FILE>>\\nXong."
+        answer = "Đây là file.\n<<FILE: hello.py>>\nprint('xin chào')\n<<END FILE>>\nXong."
         visible, files = room._extract_file_blocks(answer)
         self.assertEqual(files, [("hello.py", "print('xin chào')")])
         self.assertEqual(visible, "Đây là file.\\n\\nXong.")
