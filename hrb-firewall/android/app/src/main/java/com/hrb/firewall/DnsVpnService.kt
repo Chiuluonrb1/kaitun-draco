@@ -74,7 +74,7 @@ class DnsVpnService : VpnService() {
         val descriptor = Builder()
             .setSession("HRB DNS Firewall")
             .setMtu(1500)
-            .addAddress(TUN_ADDRESS, 32)
+            .addAddress(TUN_ADDRESS, 30)
             .addDnsServer(DNS_ADDRESS)
             .addRoute(DNS_ADDRESS, 32)
             .establish()

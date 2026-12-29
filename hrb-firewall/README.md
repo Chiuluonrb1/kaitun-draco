@@ -62,6 +62,13 @@ HRB_ALLOW_OWNER_BOOTSTRAP=1 python -m app.bootstrap_owner
 ```
 Disable the flag after bootstrap. Never expose bootstrap through a web route.
 
+Emergency local-only recovery (requires shell access to the private server):
+```sh
+HRB_ALLOW_MFA_RESET=1 python -m app.reset_mfa
+HRB_ALLOW_PASSWORD_RESET=1 python -m app.reset_admin_password
+```
+Both commands require typed confirmation and revoke all active sessions for the target admin. Never expose them through HTTP or leave their environment flags enabled.
+
 Android: open `hrb-firewall/android` in Android Studio with JDK 17 and SDK Platform 35.
 
 iOS: on macOS, install XcodeGen, then run `xcodegen generate` inside `hrb-firewall/ios`.
