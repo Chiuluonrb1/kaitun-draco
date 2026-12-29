@@ -100,10 +100,28 @@ def count_messages():
     return row["total"]
 
 
-def clear_history():
-    """Chỉ xóa khi được gọi chủ động, không tự chạy lúc khởi động."""
+def delete_latest_message(sender):
+    """Delete only the newest message for one sender (or sender list)."""
+    senders = [sender] if isinstance(sender, str) else list(sender)
+    senders = [str(item).strip().upper() for item in senders if str(item).strip()]
+    if not senders:
+        return 0
+    placeholders = ",".join("?" for _ in senders)
     with connect() as conn:
-        conn.execute("DELETE FROM messages")
+        cursor = conn.execute(
+            f"DELETE FROM messages WHERE id = ("
+            f"SELECT id FROM messages WHERE sender IN ({placeholders}) "
+            "ORDER BY id DESC LIMIT 1)",
+            senders,
+        )
+        return cursor.rowcount
+
+
+def clear_history():
+    """Delete all chat history only when explicitly requested."""
+    with connect() as conn:
+        cursor = conn.execute("DELETE FROM messages")
+        return cursor.rowcount
 
 
 initialize()
