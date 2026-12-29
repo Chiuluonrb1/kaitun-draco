@@ -6,13 +6,13 @@ Target: Kotlin, Android 11+ (minSdk 30), compile SDK 35.
 - Native Android application entry point and Gradle project.
 - One-time device enrollment with HTTPS-only API client and bearer credential encrypted in Android Keystore (AES-GCM).
 - Device heartbeat, opt-in upload of Deep Scan hashes/summaries (off by default), and a self-revoke action that clears the Android Keystore credential and revokes server sessions/consents.
-- Local installed-package inventory and user-selected APK scan: SHA-256 of readable APKs, signing-certificate digest where available, requested-permission heuristics, and partial/unreadable status. A selected APK is copied to temporary cache and deleted after scanning; the server receives hashes/metadata only.
+- Local installed-package inventory and user-selected APK scan: SHA-256 of readable APKs, signing-certificate digest where available, requested-permission heuristics, bounded static string indicators from up to four DEX files (16 MiB total), and partial/unreadable status. A selected APK is copied to temporary cache and deleted after scanning; the server receives hashes/metadata only.
 - User-started MediaProjection permission flow with persistent foreground notification and immediate stop handling.
 - The MediaProjection test service discards frames locally. **It does not send or save screen images and is not yet a remote live-view feature.**
 
 ## Not yet implemented
 - Full-device packet firewall/forwarding. A limited DNS-only VPN filter is implemented: the user supplies domains to block; only DNS requests to the synthetic resolver enter the TUN interface, and other IP traffic is not routed through HRB.
-- Signed malware definition updates, cloud reputation, behavioral monitoring, quarantine, or a claim of complete malware detection.
+- Signed malware definition updates, cloud reputation, behavioral monitoring, quarantine, or a claim of complete malware detection. DEX API indicators are heuristic references only and can produce false positives; they are not proof of malicious behavior.
 - Remote screen/WebRTC streaming and VPNService packet processing/forwarding.
 - App signing, release APK, and physical-device QA.
 

@@ -11,6 +11,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.zip.ZipFile
 
 /** Local inventory/static heuristic scanner; it does not claim malware certainty. */
 class ApkScanEngine(private val context: Context) {
@@ -111,6 +112,8 @@ class ApkScanEngine(private val context: Context) {
         }
         val apk = appInfo.sourceDir?.let(::File)
         val apkHash = apk?.takeIf { it.isFile && it.canRead() }?.let { sha256(it) }
+        val staticIndicators = apk?.takeIf { it.isFile && it.canRead() }?.let(::scanDexIndicators).orEmpty()
+        reasons += staticIndicators
         val signerHash = if (Build.VERSION.SDK_INT >= 28) {
             info.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray()?.let(::sha256)
         } else null
@@ -131,6 +134,61 @@ class ApkScanEngine(private val context: Context) {
         )
     }
 
+
+    /**
+     * Bounded static string scan of DEX entries. This is heuristic triage only:
+     * it does not decompile code, execute samples, or establish malware certainty.
+     */
+    private fun scanDexIndicators(apk: File): List<String> {
+        val indicators = linkedMapOf(
+            "dalvik/system/DexClassLoader" to "DEX contains dynamic class-loading API reference",
+            "java/lang/Runtime;->exec" to "DEX contains process-execution API reference",
+            "java/lang/ProcessBuilder" to "DEX contains process-builder API reference",
+            "Landroid/telephony/SmsManager;" to "DEX contains SMS-sending API reference",
+            "Landroid/accessibilityservice/AccessibilityService;" to "DEX contains accessibility-service API reference",
+            "Landroid/app/admin/DeviceAdminReceiver;" to "DEX contains device-admin API reference"
+        )
+        val found = linkedSetOf<String>()
+        var totalRead = 0L
+        var dexCount = 0
+        try {
+            ZipFile(apk).use { zip ->
+                val entries = zip.entries()
+                var visited = 0
+                while (entries.hasMoreElements() && visited < MAX_ZIP_ENTRIES &&
+                    dexCount < MAX_DEX_ENTRIES && totalRead < MAX_DEX_SCAN_BYTES &&
+                    found.size < indicators.size) {
+                    val entry = entries.nextElement()
+                    visited++
+                    if (entry.isDirectory || !entry.name.matches(Regex("classes(\\d*)\\.dex"))) continue
+                    dexCount++
+                    val remaining = (MAX_DEX_SCAN_BYTES - totalRead).coerceAtMost(MAX_SINGLE_DEX_BYTES).toInt()
+                    if (remaining <= 0) break
+                    val bytes = zip.getInputStream(entry).use { input ->
+                        val output = java.io.ByteArrayOutputStream()
+                        val buffer = ByteArray(32 * 1024)
+                        var readTotal = 0
+                        while (readTotal < remaining) {
+                            val count = input.read(buffer, 0, minOf(buffer.size, remaining - readTotal))
+                            if (count < 0) break
+                            output.write(buffer, 0, count)
+                            readTotal += count
+                        }
+                        totalRead += readTotal
+                        output.toByteArray()
+                    }
+                    val text = bytes.toString(Charsets.ISO_8859_1)
+                    for ((needle, reason) in indicators) {
+                        if (needle in text) found += reason
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // APK hashing/metadata remains useful if an archive is malformed or unreadable.
+        }
+        return found.toList()
+    }
+
     private fun sha256(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         FileInputStream(file).use { input ->
@@ -144,7 +202,13 @@ class ApkScanEngine(private val context: Context) {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    companion object { private const val MAX_SELECTED_APK_BYTES = 200L * 1024 * 1024 }
+    companion object {
+        private const val MAX_SELECTED_APK_BYTES = 200L * 1024 * 1024
+        private const val MAX_ZIP_ENTRIES = 10_000
+        private const val MAX_DEX_ENTRIES = 4
+        private const val MAX_SINGLE_DEX_BYTES = 4L * 1024 * 1024
+        private const val MAX_DEX_SCAN_BYTES = 16L * 1024 * 1024
+    }
 
     private fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
