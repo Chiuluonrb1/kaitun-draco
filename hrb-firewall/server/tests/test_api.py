@@ -1,9 +1,14 @@
 import os
 import tempfile
+import base64
+import hashlib
+import hmac
+import struct
+import time
 from datetime import datetime, timezone
 
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 from app import main
@@ -34,8 +39,9 @@ def make_client(role="owner", active=True):
             session.close()
 
     main.app.dependency_overrides[get_db] = override_db
-    old_secret = settings.jwt_secret
+    old_secret = (settings.jwt_secret, settings.encryption_key)
     settings.jwt_secret = "test-secret-that-is-long-enough-for-hmac-256"
+    settings.encryption_key = "test-encryption-secret-that-is-32-bytes-long"
     token = issue_access_token(str(admin_id), role, settings.jwt_secret)
     claims = verify_access_token(token, settings.jwt_secret)
     db = factory()
@@ -52,7 +58,7 @@ def make_client(role="owner", active=True):
 
 def cleanup(engine, path, old_secret):
     main.app.dependency_overrides.clear()
-    settings.jwt_secret = old_secret
+    settings.jwt_secret, settings.encryption_key = old_secret
     engine.dispose()
     os.unlink(path)
 
@@ -204,5 +210,51 @@ def test_viewer_cannot_create_device_enrollment_token():
         headers = {"Authorization": "Bearer " + token}
         response = client.post("/v1/devices/enrollment-tokens", headers=headers, json={})
         assert response.status_code == 403
+    finally:
+        cleanup(engine, path, old)
+
+
+def make_totp(secret):
+    key = base64.b32decode(secret + "=" * ((8 - len(secret) % 8) % 8))
+    counter = int(time.time() // 30)
+    digest = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    value = (struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7FFFFFFF) % 1000000
+    return f"{value:06d}"
+
+
+def test_mfa_enrollment_encrypts_secret_and_enforces_login():
+    client, token, engine, path, old = make_client(role="owner")
+    try:
+        headers = {"Authorization": "Bearer " + token}
+        setup = client.post("/v1/auth/mfa/setup", headers=headers)
+        assert setup.status_code == 200
+        secret = setup.json()["secret"]
+        assert setup.json()["otpauth_uri"].startswith("otpauth://totp/")
+        with engine.connect() as connection:
+            encrypted = connection.execute(text("SELECT mfa_pending_secret FROM admins")).scalar()
+        assert encrypted and secret not in encrypted
+
+        code = make_totp(secret)
+        assert client.post("/v1/auth/mfa/confirm", headers=headers, json={"code": code}).status_code == 200
+        without_code = client.post("/v1/auth/login", json={
+            "email": "test@example.com", "password": "A-long-unique-passphrase-42"
+        })
+        assert without_code.status_code == 401
+
+        code = make_totp(secret)
+        login = client.post("/v1/auth/login", json={
+            "email": "test@example.com", "password": "A-long-unique-passphrase-42", "totp_code": code
+        })
+        assert login.status_code == 200
+
+        code = make_totp(secret)
+        disabled = client.post("/v1/auth/mfa/disable", headers=headers, json={
+            "password": "A-long-unique-passphrase-42", "code": code
+        })
+        assert disabled.status_code == 200
+        assert client.post("/v1/auth/login", json={
+            "email": "test@example.com", "password": "A-long-unique-passphrase-42"
+        }).status_code == 200
     finally:
         cleanup(engine, path, old)

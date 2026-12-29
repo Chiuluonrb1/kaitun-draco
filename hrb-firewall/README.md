@@ -6,7 +6,7 @@
 - Deep Scan; Multi Admin; Android + iOS + HRB Private Server.
 - Roles: Owner, Super Admin, Security Admin, Viewer, Device User.
 - Admin login uses scrypt password hashes, short-lived signed access tokens, server-side session records, logout revocation, and temporary lockout after repeated failed attempts.
-- Owner bootstrap is a local CLI operation only; there is no public first-admin registration endpoint. Owner can create Super Admin, Security Admin, and Viewer accounts; account deactivation revokes active sessions.
+- Owner bootstrap is a local CLI operation only; there is no public first-admin registration endpoint. Owner can create Super Admin, Security Admin, and Viewer accounts; account deactivation revokes active sessions. TOTP MFA can be enabled per admin; secrets are encrypted at rest. Owner can create Super Admin, Security Admin, and Viewer accounts; account deactivation revokes active sessions.
 - Screen sharing is opt-in and must be started by the device user through Android MediaProjection or iOS ReplayKit. Admin role alone never grants capture permission.
 - Android VPNService and iOS Network Extension are platform-specific; iOS entitlements require Apple's approval.
 - iOS apps cannot generally scan other apps' private files. No universal device-wide scan claim.
@@ -31,7 +31,7 @@ pip install -r requirements.txt
 pytest -q
 uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
-Copy `.env.example` to `.env` inside `hrb-firewall/server`. Set a random `HRB_JWT_SECRET` of at least 32 bytes. For Docker Compose, copy the repository-root `.env.example` to `.env` and set a long random `POSTGRES_PASSWORD`.
+Copy `.env.example` to `.env` inside `hrb-firewall/server`. Set independent random `HRB_JWT_SECRET` and `HRB_ENCRYPTION_KEY` values, each at least 32 bytes. For Docker Compose, copy the repository-root `.env.example` to `.env` and set a long random `POSTGRES_PASSWORD`.
 
 Create the first Owner from a trusted local shell:
 ```sh

@@ -1,6 +1,8 @@
 import time
 
-from app.security import hash_password, issue_access_token, verify_access_token, verify_password, verify_totp
+from app.config import settings
+
+from app.security import decrypt_mfa_secret, encrypt_mfa_secret, hash_password, issue_access_token, verify_access_token, verify_password, verify_totp
 
 
 def test_password_hash_and_verify():
@@ -36,3 +38,16 @@ def test_expired_token_rejected():
 def test_totp_rfc6238_sha1_vector():
     # RFC 6238 test secret, 8-digit vectors reduced to the 6-digit profile.
     assert verify_totp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "287082", at=59)
+
+
+def test_mfa_secret_encryption_at_rest():
+    old = settings.encryption_key
+    settings.encryption_key = "unit-test-encryption-key-that-is-long-enough"
+    try:
+        secret = "JBSWY3DPEHPK3PXP"
+        encrypted = encrypt_mfa_secret(secret)
+        assert encrypted != secret
+        assert decrypt_mfa_secret(encrypted) == secret
+        assert decrypt_mfa_secret(encrypted) != encrypted
+    finally:
+        settings.encryption_key = old

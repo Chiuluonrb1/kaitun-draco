@@ -3,6 +3,7 @@ from hashlib import sha256
 import secrets
 import uuid
 from typing import Literal
+from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,7 +16,7 @@ from app.auth import current_admin, current_device, get_db, require_roles
 from app.config import settings
 from app.database import Admin, AdminSession, AuditEvent, Device, EnrollmentToken, LoginAttempt, init_db
 from app.policy import Role
-from app.security import hash_password, issue_access_token, verify_access_token, verify_password, verify_totp
+from app.security import decrypt_mfa_secret, encrypt_mfa_secret, generate_totp_secret, hash_password, issue_access_token, verify_access_token, verify_password, verify_totp
 
 app = FastAPI(
     title="HRB Firewall Private API",
@@ -46,6 +47,15 @@ class AdminCreateRequest(BaseModel):
 
 class AdminStatusRequest(BaseModel):
     active: bool
+
+
+class MFAConfirmRequest(BaseModel):
+    code: str = Field(pattern=r"^\d{6}$")
+
+
+class MFADisableRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=256)
+    code: str = Field(pattern=r"^\d{6}$")
 
 
 class EnrollmentTokenRequest(BaseModel):
@@ -80,7 +90,10 @@ def login(request: LoginRequest, db: Session = Depends(get_db)) -> dict[str, str
     admin = db.scalar(select(Admin).where(Admin.email == email))
     valid = admin is not None and admin.active and verify_password(request.password, admin.password_hash)
     if valid and admin.mfa_enabled:
-        valid = bool(admin.mfa_secret and request.totp_code and verify_totp(admin.mfa_secret, request.totp_code))
+        try:
+            valid = bool(admin.mfa_secret and request.totp_code and verify_totp(decrypt_mfa_secret(admin.mfa_secret), request.totp_code))
+        except (ValueError, RuntimeError):
+            valid = False
     if not valid:
         if attempt is None or (now - attempt.window_started_at.replace(tzinfo=timezone.utc)).total_seconds() > 600:
             attempt = LoginAttempt(email=email, failed_count=0, window_started_at=now)
@@ -122,9 +135,98 @@ def logout(
     return {"status": "logged_out"}
 
 
+
+@app.post("/v1/auth/mfa/setup", tags=["auth"])
+def setup_mfa(
+    admin: Admin = Depends(current_admin),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    if admin.mfa_enabled:
+        raise HTTPException(status_code=409, detail="MFA is already enabled")
+    if len(settings.encryption_key.encode()) < 32:
+        raise HTTPException(status_code=503, detail="MFA encryption key is not configured")
+    secret = generate_totp_secret()
+    admin.mfa_pending_secret = encrypt_mfa_secret(secret)
+    db.add(AuditEvent(actor_admin_id=admin.id, event_type="admin.mfa_setup_started", outcome="success"))
+    db.commit()
+    label = quote("HRB Firewall:" + admin.email)
+    issuer = quote("HRB Firewall")
+    uri = f"otpauth://totp/{label}?secret={secret}&issuer={issuer}&algorithm=SHA1&digits=6&period=30"
+    return {"secret": secret, "otpauth_uri": uri}
+
+
+@app.post("/v1/auth/mfa/confirm", tags=["auth"])
+def confirm_mfa(
+    request: MFAConfirmRequest,
+    admin: Admin = Depends(current_admin),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    if not admin.mfa_pending_secret:
+        raise HTTPException(status_code=409, detail="Start MFA setup first")
+    secret = decrypt_mfa_secret(admin.mfa_pending_secret)
+    key = f"mfa:{admin.id}"
+    attempt = db.get(LoginAttempt, key)
+    now = datetime.now(timezone.utc)
+    if attempt and attempt.locked_until and attempt.locked_until.replace(tzinfo=timezone.utc) > now:
+        raise HTTPException(status_code=429, detail="Too many MFA attempts. Try again later.")
+    if not verify_totp(secret, request.code):
+        if attempt is None or (now - attempt.window_started_at.replace(tzinfo=timezone.utc)).total_seconds() > 600:
+            attempt = LoginAttempt(email=key, failed_count=0, window_started_at=now)
+            db.add(attempt)
+        attempt.failed_count += 1
+        if attempt.failed_count >= 5:
+            attempt.locked_until = now + timedelta(minutes=15)
+        db.add(AuditEvent(actor_admin_id=admin.id, event_type="admin.mfa_setup_confirm", outcome="denied"))
+        db.commit()
+        raise HTTPException(status_code=401, detail="Invalid MFA code")
+    if attempt is not None:
+        db.delete(attempt)
+    admin.mfa_secret = admin.mfa_pending_secret
+    admin.mfa_pending_secret = None
+    admin.mfa_enabled = True
+    db.add(AuditEvent(actor_admin_id=admin.id, event_type="admin.mfa_enabled", outcome="success"))
+    db.commit()
+    return {"status": "mfa_enabled"}
+
+
+@app.post("/v1/auth/mfa/disable", tags=["auth"])
+def disable_mfa(
+    request: MFADisableRequest,
+    admin: Admin = Depends(current_admin),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    if not admin.mfa_enabled or not admin.mfa_secret:
+        raise HTTPException(status_code=409, detail="MFA is not enabled")
+    if not verify_password(request.password, admin.password_hash):
+        raise HTTPException(status_code=401, detail="Invalid password")
+    secret = decrypt_mfa_secret(admin.mfa_secret)
+    key = f"mfa:{admin.id}"
+    attempt = db.get(LoginAttempt, key)
+    now = datetime.now(timezone.utc)
+    if attempt and attempt.locked_until and attempt.locked_until.replace(tzinfo=timezone.utc) > now:
+        raise HTTPException(status_code=429, detail="Too many MFA attempts. Try again later.")
+    if not verify_totp(secret, request.code):
+        if attempt is None or (now - attempt.window_started_at.replace(tzinfo=timezone.utc)).total_seconds() > 600:
+            attempt = LoginAttempt(email=key, failed_count=0, window_started_at=now)
+            db.add(attempt)
+        attempt.failed_count += 1
+        if attempt.failed_count >= 5:
+            attempt.locked_until = now + timedelta(minutes=15)
+        db.add(AuditEvent(actor_admin_id=admin.id, event_type="admin.mfa_disable", outcome="denied"))
+        db.commit()
+        raise HTTPException(status_code=401, detail="Invalid MFA code")
+    if attempt is not None:
+        db.delete(attempt)
+    admin.mfa_enabled = False
+    admin.mfa_secret = None
+    admin.mfa_pending_secret = None
+    db.add(AuditEvent(actor_admin_id=admin.id, event_type="admin.mfa_disabled", outcome="success"))
+    db.commit()
+    return {"status": "mfa_disabled"}
+
 @app.get("/v1/admin/me", tags=["auth"])
-def whoami(admin: Admin = Depends(current_admin)) -> dict[str, str]:
-    return {"id": str(admin.id), "email": admin.email, "role": admin.role}
+def whoami(admin: Admin = Depends(current_admin)) -> dict[str, str | bool]:
+    return {"id": str(admin.id), "email": admin.email, "role": admin.role, "mfa_enabled": admin.mfa_enabled}
 
 
 @app.get("/v1/admins", tags=["admins"])
@@ -133,7 +235,7 @@ def list_admins(
     db: Session = Depends(get_db),
 ) -> list[dict[str, str]]:
     return [
-        {"id": str(item.id), "email": item.email, "role": item.role, "active": str(item.active).lower()}
+        {"id": str(item.id), "email": item.email, "role": item.role, "active": str(item.active).lower(), "mfa_enabled": str(item.mfa_enabled).lower()}
         for item in db.scalars(select(Admin).order_by(Admin.id)).all()
     ]
 
@@ -180,6 +282,29 @@ def set_admin_status(
     db.commit()
     return {"id": str(target.id), "active": str(target.active).lower()}
 
+
+
+@app.post("/v1/admins/{admin_id}/mfa/reset", tags=["admins"])
+def reset_admin_mfa(
+    admin_id: int,
+    owner: Admin = Depends(require_roles(Role.OWNER)),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    if admin_id == owner.id:
+        raise HTTPException(status_code=400, detail="Owner cannot reset their own MFA through this endpoint")
+    target = db.get(Admin, admin_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Admin not found")
+    target.mfa_enabled = False
+    target.mfa_secret = None
+    target.mfa_pending_secret = None
+    sessions = db.scalars(select(AdminSession).where(AdminSession.admin_id == target.id, AdminSession.revoked_at.is_(None))).all()
+    now = datetime.now(timezone.utc)
+    for session in sessions:
+        session.revoked_at = now
+    db.add(AuditEvent(actor_admin_id=owner.id, event_type="admin.mfa_reset", outcome="success", details={"target_admin_id": target.id}))
+    db.commit()
+    return {"status": "mfa_reset", "admin_id": str(target.id)}
 
 @app.get("/v1/audit", tags=["audit"])
 def list_audit_events(

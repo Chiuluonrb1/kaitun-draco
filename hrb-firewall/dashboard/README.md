@@ -3,9 +3,9 @@
 React + TypeScript dashboard source.
 
 ## Implemented
-- Admin login and current identity display.
+- Admin login, optional TOTP code, MFA setup/confirmation/disable, and current identity display.
 - Device inventory, device revocation, and one-time enrollment-token creation.
-- Owner-only creation of Super Admin, Security Admin, and Viewer accounts.
+- Owner-only creation of Super Admin, Security Admin, and Viewer accounts, plus audited MFA reset for another admin.
 - Audit-event view.
 - Bearer token held only in page memory; no localStorage/sessionStorage persistence.
 

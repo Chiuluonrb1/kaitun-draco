@@ -6,7 +6,8 @@ CREATE TABLE admins (
     email VARCHAR(320) NOT NULL UNIQUE,
     password_hash VARCHAR(512) NOT NULL,
     role VARCHAR(32) NOT NULL CHECK (role IN ('owner','super_admin','security_admin','viewer')),
-    mfa_secret VARCHAR(128),
+    mfa_secret VARCHAR(512),
+    mfa_pending_secret VARCHAR(512),
     mfa_enabled BOOLEAN NOT NULL DEFAULT FALSE,
     active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()

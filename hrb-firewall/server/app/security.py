@@ -1,11 +1,15 @@
 import base64
 import hashlib
+import hashlib
 import hmac
 import json
 import secrets
 import struct
 import time
 from typing import Any
+from cryptography.fernet import Fernet, InvalidToken
+
+from app.config import settings
 
 
 def hash_password(password: str) -> str:
@@ -85,3 +89,25 @@ def _b64(value: bytes) -> str:
 
 def _unb64(value: str) -> bytes:
     return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+
+
+def _mfa_cipher() -> Fernet:
+    if len(settings.encryption_key.encode()) < 32:
+        raise RuntimeError("HRB_ENCRYPTION_KEY must contain at least 32 bytes")
+    key = base64.urlsafe_b64encode(hashlib.sha256(settings.encryption_key.encode()).digest())
+    return Fernet(key)
+
+
+def encrypt_mfa_secret(secret: str) -> str:
+    return _mfa_cipher().encrypt(secret.encode()).decode()
+
+
+def decrypt_mfa_secret(ciphertext: str) -> str:
+    try:
+        return _mfa_cipher().decrypt(ciphertext.encode()).decode()
+    except InvalidToken as exc:
+        raise ValueError("Stored MFA secret cannot be decrypted; check encryption-key continuity") from exc
+
+
+def generate_totp_secret() -> str:
+    return base64.b32encode(secrets.token_bytes(20)).decode().rstrip("=")

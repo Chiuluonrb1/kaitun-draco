@@ -7,6 +7,13 @@
 - Viewer: read-only access to permitted status and audit data.
 - Device User: controls local device permissions and screen-capture consent; not an administrative dashboard role.
 
+## Admin authentication
+- Passwords use scrypt hashes; access tokens are short-lived and backed by revocable server-side sessions.
+- Repeated failed login attempts trigger a temporary lockout.
+- TOTP MFA secrets are encrypted at rest using a separate deployment encryption key.
+- Owner may reset another admin's MFA; this revokes that admin's active sessions and writes an audit event.
+- Production must use independent high-entropy JWT and encryption keys stored outside the repository. Key rotation requires an explicit migration plan.
+
 ## Screen sharing
 1. An authorized admin may request a session.
 2. The enrolled device must show a clear local prompt and obtain the platform OS capture grant.

@@ -1,7 +1,7 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { API_BASE, api, Admin, Device, AuditEvent } from "./api";
 
-type Identity = { id: string; email: string; role: string };
+type Identity = { id: string; email: string; role: string; mfa_enabled: boolean };
 type LoginResponse = { access_token: string; token_type: string; expires_in: string };
 type InviteResponse = { enrollment_token: string; expires_at: string };
 
@@ -10,6 +10,12 @@ export default function App() {
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [totpCode, setTotpCode] = useState("");
+  const [mfaSecret, setMfaSecret] = useState("");
+  const [mfaUri, setMfaUri] = useState("");
+  const [mfaCode, setMfaCode] = useState("");
+  const [disablePassword, setDisablePassword] = useState("");
+  const [disableCode, setDisableCode] = useState("");
   const [admins, setAdmins] = useState<Admin[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
   const [audit, setAudit] = useState<AuditEvent[]>([]);
@@ -57,7 +63,7 @@ export default function App() {
     setBusy(true); setError("");
     try {
       const result = await api<LoginResponse>("/v1/auth/login", null, {
-        method: "POST", body: JSON.stringify({ email, password })
+        method: "POST", body: JSON.stringify({ email, password, totp_code: totpCode || undefined })
       });
       setToken(result.access_token);
       setPassword("");
@@ -97,11 +103,51 @@ export default function App() {
     finally { setBusy(false); }
   }
 
+
+  async function resetAdminMfa(id: string) {
+    if (!token || !window.confirm("Reset MFA của tài khoản này? Các phiên đăng nhập hiện tại sẽ bị thu hồi.")) return;
+    try {
+      await api(`/v1/admins/${id}/mfa/reset`, token, { method: "POST" });
+      await refresh(token);
+    } catch (reason) { setError((reason as Error).message); }
+  }
+
   async function revokeDevice(id: string) {
     if (!token || !window.confirm("Thu hồi quyền kết nối thiết bị này?")) return;
     try {
       await api(`/v1/devices/${id}`, token, { method: "DELETE" });
       await refresh(token);
+    } catch (reason) { setError((reason as Error).message); }
+  }
+
+
+  async function beginMfa() {
+    if (!token) return;
+    setError("");
+    try {
+      const result = await api<{ secret: string; otpauth_uri: string }>("/v1/auth/mfa/setup", token, { method: "POST" });
+      setMfaSecret(result.secret);
+      setMfaUri(result.otpauth_uri);
+    } catch (reason) { setError((reason as Error).message); }
+  }
+
+  async function confirmMfa() {
+    if (!token) return;
+    try {
+      await api("/v1/auth/mfa/confirm", token, { method: "POST", body: JSON.stringify({ code: mfaCode }) });
+      setIdentity(await api<Identity>("/v1/admin/me", token));
+      setMfaSecret(""); setMfaUri(""); setMfaCode("");
+    } catch (reason) { setError((reason as Error).message); }
+  }
+
+  async function disableMfa() {
+    if (!token) return;
+    try {
+      await api("/v1/auth/mfa/disable", token, {
+        method: "POST", body: JSON.stringify({ password: disablePassword, code: disableCode })
+      });
+      setIdentity(await api<Identity>("/v1/admin/me", token));
+      setDisablePassword(""); setDisableCode("");
     } catch (reason) { setError((reason as Error).message); }
   }
 
@@ -114,6 +160,7 @@ export default function App() {
         <form onSubmit={handleLogin}>
           <label>Email<input type="email" autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} required /></label>
           <label>Mật khẩu<input type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required /></label>
+          <label>Mã xác thực MFA (nếu đã bật)<input inputMode="numeric" maxLength={6} value={totpCode} onChange={e => setTotpCode(e.target.value)} /></label>
           <button disabled={busy}>{busy ? "Đang xác thực..." : "Đăng nhập"}</button>
         </form>
         {error && <p className="error">{error}</p>}
@@ -139,6 +186,15 @@ export default function App() {
       <article><span>Phiên màn hình</span><strong>Chưa bật</strong></article>
     </section>
 
+
+    <section className="panel">
+      <div className="panel-head"><div><h2>Xác thực đa yếu tố (MFA)</h2><p>Khuyến nghị bật TOTP cho tài khoản quản trị.</p></div><span className={identity.mfa_enabled ? "status active" : "status"}>{identity.mfa_enabled ? "Đã bật" : "Chưa bật"}</span></div>
+      {!identity.mfa_enabled && !mfaSecret && <button onClick={beginMfa}>Bắt đầu bật MFA</button>}
+      {mfaSecret && <div className="invite"><strong>Thêm secret vào ứng dụng Authenticator, sau đó nhập mã 6 số.</strong><code>{mfaSecret}</code><code>{mfaUri}</code><label>Mã xác thực<input inputMode="numeric" maxLength={6} value={mfaCode} onChange={e => setMfaCode(e.target.value)} /></label><button onClick={confirmMfa}>Xác nhận và bật MFA</button></div>}
+      {identity.mfa_enabled && <div className="admin-form"><label>Mật khẩu hiện tại<input type="password" value={disablePassword} onChange={e => setDisablePassword(e.target.value)} /></label><label>Mã Authenticator<input inputMode="numeric" maxLength={6} value={disableCode} onChange={e => setDisableCode(e.target.value)} /></label><button className="danger" onClick={disableMfa}>Tắt MFA</button></div>}
+      <small>Giữ bí mật secret Authenticator. Owner có thể reset MFA cho tài khoản quản trị khác nếu người dùng mất thiết bị xác thực.</small>
+    </section>
+
     <section className="panel">
       <div className="panel-head"><div><h2>Thiết bị đã đăng ký</h2><p>Thông tin trạng thái và lần kết nối gần nhất.</p></div><button className="secondary" onClick={() => refresh(token)}>Làm mới</button></div>
       {canInvite && <div className="inline-action"><button onClick={createInvite} disabled={busy}>Tạo mã đăng ký thiết bị</button>
@@ -158,7 +214,7 @@ export default function App() {
         <label>Vai trò<select value={newAdminRole} onChange={e => setNewAdminRole(e.target.value)}><option value="super_admin">Super Admin</option><option value="security_admin">Security Admin</option><option value="viewer">Viewer</option></select></label>
         <button disabled={busy}>Tạo tài khoản</button>
       </form>
-      <div className="table-wrap"><table><thead><tr><th>Email</th><th>Vai trò</th><th>Trạng thái</th></tr></thead><tbody>{admins.map(item => <tr key={item.id}><td>{item.email}</td><td>{item.role}</td><td>{item.active}</td></tr>)}</tbody></table></div>
+      <div className="table-wrap"><table><thead><tr><th>Email</th><th>Vai trò</th><th>Trạng thái</th><th>MFA</th><th></th></tr></thead><tbody>{admins.map(item => <tr key={item.id}><td>{item.email}</td><td>{item.role}</td><td>{item.active}</td><td>{item.mfa_enabled}</td><td>{item.mfa_enabled === "true" && item.id !== identity.id && <button className="danger" onClick={() => resetAdminMfa(item.id)}>Reset MFA</button>}</td></tr>)}</tbody></table></div>
     </section>}
 
     <section className="panel">

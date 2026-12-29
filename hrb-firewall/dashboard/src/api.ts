@@ -16,7 +16,7 @@ export async function api<T>(
   return payload as T;
 }
 
-export type Admin = { id: string; email: string; role: string; active: string };
+export type Admin = { id: string; email: string; role: string; active: string; mfa_enabled: string };
 export type Device = {
   id: string; display_name: string; platform: string; app_version: string | null;
   status: string; last_seen_at: string | null;
