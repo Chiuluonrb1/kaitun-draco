@@ -4,6 +4,8 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.app.Activity
+import android.content.pm.ServiceInfo
 import android.content.Context
 import android.content.Intent
 import android.hardware.display.DisplayManager
@@ -36,15 +38,19 @@ class ScreenCaptureService : Service() {
             @Suppress("DEPRECATION")
             intent?.getParcelableExtra(EXTRA_RESULT_DATA)
         }
-        if (resultCode != RESULT_OK || data == null) {
+        if (resultCode != Activity.RESULT_OK || data == null) {
             stopSelf()
             return START_NOT_STICKY
         }
-        startForeground(NOTIFICATION_ID, buildNotification())
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        } else {
+            startForeground(NOTIFICATION_ID, buildNotification())
+        }
         val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         projection = manager.getMediaProjection(resultCode, data)
         projection?.registerCallback(object : MediaProjection.Callback() {
-            override fun onStop() { stopCapture() }
+            override fun onStop() { releaseResources(stopProjection = false) }
         }, null)
         val metrics = DisplayMetrics()
         @Suppress("DEPRECATION")
@@ -76,13 +82,16 @@ class ScreenCaptureService : Service() {
             .setOngoing(true).build()
     }
 
-    private fun stopCapture() {
+    private fun stopCapture() = releaseResources(stopProjection = true)
+
+    private fun releaseResources(stopProjection: Boolean) {
+        val activeProjection = projection
+        projection = null
         display?.release()
         display = null
         reader?.close()
         reader = null
-        projection?.stop()
-        projection = null
+        if (stopProjection) activeProjection?.stop()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -91,6 +100,7 @@ class ScreenCaptureService : Service() {
         display?.release()
         reader?.close()
         projection?.stop()
+        projection = null
         super.onDestroy()
     }
 
