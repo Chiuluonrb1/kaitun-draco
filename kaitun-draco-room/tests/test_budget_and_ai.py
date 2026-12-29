@@ -411,6 +411,50 @@ class GPTGeminiDebateTests(unittest.TestCase):
         self.assertEqual(visible, "Đây là file.\n\nXong.")
 
 
+    def test_group_turn_stops_before_calling_gemini_after_exit(self):
+        import room
+        import threading
+
+        original_stop = room.stop_event
+        room.stop_event = threading.Event()
+
+        def finish_gpt():
+            room.stop_event.set()
+            return ("GPT đã trả lời.", 0.01)
+
+        try:
+            with patch.object(room, "ask_chatgpt", side_effect=finish_gpt) as gpt, \\
+                 patch.object(room, "ask_gemini") as gemini, \\
+                 patch.object(room, "add_message") as add:
+                room.run_group_turn("Câu hỏi kiểm tra.")
+            gpt.assert_called_once_with()
+            gemini.assert_not_called()
+            self.assertTrue(any(call.args[0] == "GPT" for call in add.call_args_list))
+        finally:
+            room.stop_event = original_stop
+
+    def test_review_stops_before_revision_after_exit(self):
+        import room
+        import threading
+
+        original_stop = room.stop_event
+        room.stop_event = threading.Event()
+
+        def finish_review(*args):
+            room.stop_event.set()
+            return "[CẦN SỬA] Cần kiểm tra thêm."
+
+        try:
+            with patch.object(room, "_review_one_answer", side_effect=finish_review), \\
+                 patch.object(room, "_ask_direct_text") as direct, \\
+                 patch.object(room, "add_message"):
+                result = room._review_and_revise("GEMINI", "GPT", "Câu hỏi.", "Bản GPT.")
+            self.assertEqual(result, "Bản GPT.")
+            direct.assert_not_called()
+        finally:
+            room.stop_event = original_stop
+
+
 class RoomCommandAndFileTests(unittest.TestCase):
     def test_lichsu_command_shows_saved_history(self):
         import room
@@ -421,6 +465,20 @@ class RoomCommandAndFileTests(unittest.TestCase):
             self.assertTrue(room.handle_command("/lichsu"))
         self.assertIn("Tổng đã lưu: 4 tin", add.call_args.args[1])
         self.assertIn("Xin chào", add.call_args.args[1])
+
+    def test_office_archive_rejects_oversized_xml_before_parsing(self):
+        import io
+        import zipfile
+        import room
+
+        payload = b"x" * (room.MAX_OFFICE_XML_MEMBER_BYTES + 1)
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("word/document.xml", payload)
+
+        with zipfile.ZipFile(io.BytesIO(buffer.getvalue())) as archive:
+            with self.assertRaisesRegex(RuntimeError, "12 MB"):
+                room._validate_office_archive(archive)
 
     def test_file_command_opens_android_picker(self):
         import room
@@ -559,11 +617,14 @@ class VietnameseUnicodeAndChatDisplayTests(unittest.TestCase):
             room.messages = old_messages
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class GitHubBridgeSafetyTests(unittest.TestCase):
+    def test_bridge_allowlist_includes_all_regression_test_modules(self):
+        import github_bridge
+
+        self.assertIn("tests/test_budget_and_ai.py", github_bridge.ALLOWED_FILES)
+        self.assertIn("tests/test_offline_startup_diagnostics.py", github_bridge.ALLOWED_FILES)
+        self.assertIn("tests/test_setup_github_clipboard.py", github_bridge.ALLOWED_FILES)
+
     def test_bridge_allows_only_fixed_project_files(self):
         import github_bridge
 
@@ -1084,6 +1145,22 @@ class OfflineInstallerTests(unittest.TestCase):
 
 
 class ShellCommandInstallTests(unittest.TestCase):
+    def test_generated_shell_functions_pass_bash_syntax(self):
+        import room
+        import shutil
+        import subprocess
+
+        bash = shutil.which("bash")
+        if not bash:
+            self.skipTest("bash is not available on this platform")
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            with patch.object(room.Path, "home", return_value=home), patch("builtins.print"):
+                room.install_shell_commands()
+            for filename in (".bashrc", ".bash_profile"):
+                subprocess.run([bash, "-n", str(home / filename)], check=True)
+
+
     def test_shell_commands_use_current_room_path_and_replace_stale_path(self):
         import room
 
@@ -1110,3 +1187,7 @@ class ShellCommandInstallTests(unittest.TestCase):
                 self.assertNotIn(stale, content)
                 self.assertIn("echo startup", content)
                 self.assertEqual(content.count("# >>> KAITUN DRACO AI ROOM COMMANDS >>>"), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
