@@ -423,8 +423,8 @@ class GPTGeminiDebateTests(unittest.TestCase):
             return ("GPT đã trả lời.", 0.01)
 
         try:
-            with patch.object(room, "ask_chatgpt", side_effect=finish_gpt) as gpt, \\
-                 patch.object(room, "ask_gemini") as gemini, \\
+            with patch.object(room, "ask_chatgpt", side_effect=finish_gpt) as gpt, \
+                 patch.object(room, "ask_gemini") as gemini, \
                  patch.object(room, "add_message") as add:
                 room.run_group_turn("Câu hỏi kiểm tra.")
             gpt.assert_called_once_with()
@@ -445,8 +445,8 @@ class GPTGeminiDebateTests(unittest.TestCase):
             return "[CẦN SỬA] Cần kiểm tra thêm."
 
         try:
-            with patch.object(room, "_review_one_answer", side_effect=finish_review), \\
-                 patch.object(room, "_ask_direct_text") as direct, \\
+            with patch.object(room, "_review_one_answer", side_effect=finish_review), \
+                 patch.object(room, "_ask_direct_text") as direct, \
                  patch.object(room, "add_message"):
                 result = room._review_and_revise("GEMINI", "GPT", "Câu hỏi.", "Bản GPT.")
             self.assertEqual(result, "Bản GPT.")
