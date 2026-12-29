@@ -1,6 +1,7 @@
 package com.hrb.firewall
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
@@ -24,6 +25,7 @@ class MainActivity : Activity() {
     private lateinit var inviteCode: EditText
     private lateinit var deviceName: EditText
     private lateinit var blockedDomains: EditText
+    private lateinit var revokeDeviceButton: Button
     private var pendingBlockedDomains: ArrayList<String> = arrayListOf()
     private val executor = Executors.newSingleThreadExecutor()
     private val tokenStore by lazy { SecureTokenStore(this) }
@@ -52,6 +54,11 @@ class MainActivity : Activity() {
         val enroll = Button(this).apply {
             text = "Đăng ký thiết bị với HRB Server"
             setOnClickListener { enrollDevice() }
+        }
+        revokeDeviceButton = Button(this).apply {
+            text = "Ngắt liên kết và thu hồi thiết bị"
+            isEnabled = tokenStore.read() != null
+            setOnClickListener { confirmDeviceRevocation() }
         }
         val scan = Button(this).apply {
             text = "Deep Scan ứng dụng đã cài và gửi kết quả"
@@ -93,7 +100,7 @@ class MainActivity : Activity() {
                 status.text = "Đã gửi yêu cầu dừng chia sẻ."
             }
         }
-        listOf(title, status, serverUrl, deviceName, inviteCode, enroll, scan, scanApk, blockedDomains, startDns, stopDns, share, stop).forEach { view ->
+        listOf(title, status, serverUrl, deviceName, inviteCode, enroll, revokeDeviceButton, scan, scanApk, blockedDomains, startDns, stopDns, share, stop).forEach { view ->
             layout.addView(view, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = 14
             })
@@ -159,6 +166,7 @@ class MainActivity : Activity() {
                 api.heartbeat(credential)
             }
             runOnUiThread {
+                revokeDeviceButton.isEnabled = tokenStore.read() != null
                 status.text = result.fold(
                     onSuccess = { "Đăng ký thành công. Khóa thiết bị đã lưu mã hóa bằng Android Keystore." },
                     onFailure = { "Đăng ký thất bại: ${it.message ?: it.javaClass.simpleName}" }
@@ -167,6 +175,31 @@ class MainActivity : Activity() {
         }
     }
 
+
+
+    private fun confirmDeviceRevocation() {
+        val credential = tokenStore.read() ?: return
+        AlertDialog.Builder(this)
+            .setTitle("Ngắt liên kết HRB?")
+            .setMessage("Máy chủ sẽ thu hồi thiết bị, hủy consent và kết thúc các phiên đang hoạt động.")
+            .setNegativeButton("Hủy", null)
+            .setPositiveButton("Ngắt liên kết") { _, _ ->
+                val url = serverUrl.text.toString().trim()
+                status.text = "Đang thu hồi thiết bị..."
+                executor.execute {
+                    val result = runCatching { HRBApiClient(url).revokeDevice(credential) }
+                    if (result.isSuccess) tokenStore.clear()
+                    runOnUiThread {
+                        revokeDeviceButton.isEnabled = tokenStore.read() != null
+                        status.text = result.fold(
+                            onSuccess = { "Đã thu hồi thiết bị trên HRB Server và xóa khóa cục bộ." },
+                            onFailure = { "Không thể thu hồi: ${it.message ?: it.javaClass.simpleName}" }
+                        )
+                    }
+                }
+            }
+            .show()
+    }
 
     private fun scanSelectedApk(uri: Uri) {
         val credential = tokenStore.read()

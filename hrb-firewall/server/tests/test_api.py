@@ -336,3 +336,23 @@ def test_screen_session_requires_device_consent_and_owner_only_viewer_ticket():
         assert rows.json()[0]["state"] == "revoked"
     finally:
         cleanup(engine, path, old)
+
+
+def test_device_can_revoke_its_own_enrollment():
+    client, owner_token, engine, path, old = make_client(role="owner")
+    try:
+        owner_headers = {"Authorization": "Bearer " + owner_token}
+        invite = client.post("/v1/devices/enrollment-tokens", headers=owner_headers, json={}).json()["enrollment_token"]
+        enrolled = client.post("/v1/devices/enroll", json={
+            "enrollment_token": invite, "display_name": "Self revoke phone", "platform": "android"
+        }).json()
+        device_headers = {"Authorization": "Bearer " + enrolled["device_credential"]}
+        revoked = client.post("/v1/device/revoke", headers=device_headers)
+        assert revoked.status_code == 200
+        assert revoked.json()["status"] == "revoked"
+        assert client.post("/v1/device/heartbeat", headers=device_headers).status_code == 401
+        rows = client.get("/v1/devices", headers=owner_headers)
+        assert rows.status_code == 200
+        assert rows.json()[0]["status"] == "revoked"
+    finally:
+        cleanup(engine, path, old)

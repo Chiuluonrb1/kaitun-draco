@@ -425,6 +425,33 @@ def revoke_device(
     return {"device_id": device.id, "status": "revoked"}
 
 
+
+@app.post("/v1/device/revoke", tags=["devices"])
+async def revoke_own_device(
+    device: Device = Depends(current_device),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    now = datetime.now(timezone.utc)
+    device.revoked_at = now
+    consents = db.scalars(select(ScreenConsent).where(
+        ScreenConsent.device_id == device.id,
+        ScreenConsent.revoked_at.is_(None)
+    )).all()
+    for consent in consents:
+        consent.revoked_at = now
+    sessions = db.scalars(select(ScreenSession).where(
+        ScreenSession.device_id == device.id,
+        ScreenSession.state.in_(["requested", "active"])
+    )).all()
+    for session in sessions:
+        session.state = "revoked"
+        session.ended_at = now
+    db.add(AuditEvent(event_type="device.self_revoked", outcome="success", details={"device_id": device.id}))
+    db.commit()
+    for session in sessions:
+        await _terminate_screen_connections(session.id, "device_revoked")
+    return {"device_id": device.id, "status": "revoked"}
+
 @app.post("/v1/device/heartbeat", tags=["devices"])
 def device_heartbeat(
     device: Device = Depends(current_device),

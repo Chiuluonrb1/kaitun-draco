@@ -66,6 +66,10 @@ final class HRBAPIClient {
         let _: EmptyResponse = try await post("/v1/device/heartbeat", body: HeartbeatPayload(), credential: credential)
     }
 
+    func revokeDevice(credential: String) async throws {
+        let _: EmptyResponse = try await post("/v1/device/revoke", body: HeartbeatPayload(), credential: credential)
+    }
+
     func uploadSelectedFiles(_ results: [FileScanResult], credential: String) async throws {
         let findings = results.enumerated().map { index, result in
             ScanFindingUpload(

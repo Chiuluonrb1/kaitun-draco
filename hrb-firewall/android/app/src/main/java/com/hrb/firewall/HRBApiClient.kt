@@ -27,6 +27,10 @@ class HRBApiClient(baseUrl: String) {
         post("/v1/device/heartbeat", JSONObject(), deviceCredential)
     }
 
+    fun revokeDevice(deviceCredential: String) {
+        post("/v1/device/revoke", JSONObject(), deviceCredential)
+    }
+
     fun uploadDeepScan(deviceCredential: String, summary: ScanSummary) {
         val findings = JSONArray()
         summary.findings.forEach { finding ->

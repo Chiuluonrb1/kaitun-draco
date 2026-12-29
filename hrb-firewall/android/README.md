@@ -5,7 +5,7 @@ Target: Kotlin, Android 11+ (minSdk 30), compile SDK 35.
 ## Implemented in this source milestone
 - Native Android application entry point and Gradle project.
 - One-time device enrollment with HTTPS-only API client and bearer credential encrypted in Android Keystore (AES-GCM).
-- Device heartbeat and upload of local Deep Scan summaries to the private server.
+- Device heartbeat, upload of local Deep Scan summaries, and a self-revoke action that clears the Android Keystore credential and revokes server sessions/consents.
 - Local installed-package inventory and user-selected APK scan: SHA-256 of readable APKs, signing-certificate digest where available, requested-permission heuristics, and partial/unreadable status. A selected APK is copied to temporary cache and deleted after scanning; the server receives hashes/metadata only.
 - User-started MediaProjection permission flow with persistent foreground notification and immediate stop handling.
 - The MediaProjection test service discards frames locally. **It does not send or save screen images and is not yet a remote live-view feature.**

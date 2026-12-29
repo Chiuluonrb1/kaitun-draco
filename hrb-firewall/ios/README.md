@@ -4,8 +4,8 @@ An XcodeGen project specification is provided in `project.yml`. Generate an Xcod
 
 ## Implemented source
 - SwiftUI app shell.
-- HTTPS-only device enrollment and heartbeat API client.
-- Device bearer credential stored in iOS Keychain.
+- HTTPS-only device enrollment, heartbeat, and self-revoke API client.
+- Device bearer credential stored in iOS Keychain; self-revoke clears the credential and ends server-side device sessions/consents.
 - Optional upload of hashes for user-selected files to the private server; upload is disabled unless the user turns it on.
 - User-selected file hashing with CryptoKit SHA-256 using security-scoped file access.
 - ReplayKit system broadcast picker and Broadcast Upload Extension entry point.

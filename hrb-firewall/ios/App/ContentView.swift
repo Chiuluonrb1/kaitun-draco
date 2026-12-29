@@ -33,6 +33,7 @@ struct ContentView: View {
                         Label("Thiết bị đã có khóa trong Keychain", systemImage: "lock.fill")
                             .font(.caption)
                         Button("Kiểm tra kết nối máy chủ") { checkHeartbeat() }
+                        Button("Ngắt liên kết và thu hồi thiết bị", role: .destructive) { revokeDevice() }
                     }
                 }
 
@@ -79,6 +80,22 @@ struct ContentView: View {
                 status = "Đăng ký thành công. Khóa thiết bị đã lưu trong iOS Keychain."
             } catch {
                 status = "Đăng ký thất bại: \(error.localizedDescription)"
+            }
+        }
+    }
+
+
+    private func revokeDevice() {
+        guard let credential = deviceCredential else { return }
+        Task {
+            do {
+                let api = try HRBAPIClient(serverURL: serverURL)
+                try await api.revokeDevice(credential: credential)
+                KeychainTokenStore.clear()
+                deviceCredential = nil
+                status = "Đã thu hồi thiết bị trên HRB Server và xóa khóa khỏi Keychain."
+            } catch {
+                status = "Không thể thu hồi thiết bị: \(error.localizedDescription)"
             }
         }
     }
