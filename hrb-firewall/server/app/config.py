@@ -1,3 +1,5 @@
+import hmac
+
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -17,12 +19,17 @@ class Settings(BaseSettings):
 
     def validate_for_startup(self) -> None:
         if self.environment.lower() == "production":
-            if len(self.jwt_secret.encode("utf-8")) < 32:
-                raise RuntimeError("HRB_JWT_SECRET must contain at least 32 bytes in production")
-            if len(self.encryption_key.encode("utf-8")) < 32:
-                raise RuntimeError("HRB_ENCRYPTION_KEY must contain at least 32 bytes in production")
-            if self.database_url.startswith("sqlite:"):
-                raise RuntimeError("SQLite is not supported for production deployments")
+            jwt_value = self.jwt_secret.strip()
+            encryption_value = self.encryption_key.strip()
+            placeholders = ("REPLACE_WITH", "CHANGE_ME", "USE_A_DIFFERENT", "YOUR_SECRET", "EXAMPLE")
+            if len(jwt_value.encode("utf-8")) < 32 or any(marker in jwt_value.upper() for marker in placeholders):
+                raise RuntimeError("HRB_JWT_SECRET must be a unique random value of at least 32 bytes")
+            if len(encryption_value.encode("utf-8")) < 32 or any(marker in encryption_value.upper() for marker in placeholders):
+                raise RuntimeError("HRB_ENCRYPTION_KEY must be a unique random value of at least 32 bytes")
+            if hmac.compare_digest(jwt_value, encryption_value):
+                raise RuntimeError("JWT and encryption keys must be different")
+            if not self.database_url.startswith("postgresql+psycopg://") or "CHANGE_ME" in self.database_url.upper():
+                raise RuntimeError("Production requires a configured PostgreSQL+psycopg database URL")
             if self.token_ttl_seconds > 1800 or self.token_ttl_seconds < 300:
                 raise RuntimeError("Production access token TTL must be between 300 and 1800 seconds")
             origins = [item.strip() for item in self.cors_origins.split(",") if item.strip()]
