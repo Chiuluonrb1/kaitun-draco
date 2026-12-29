@@ -1409,12 +1409,21 @@ def _open_vietnamese_dialog() -> None:
     except (TypeError, json.JSONDecodeError):
         add_message("SYSTEM", "Termux:API trả dữ liệu không hợp lệ.")
         return
-    if payload.get("code") != 0:
-        add_message("SYSTEM", "Đại ca đã hủy hộp nhập tiếng Việt.")
-        return
+    # Termux:API's text widget commonly returns code=-1 when OK is
+    # tapped (unlike confirm/sheet, which may return 0). Some builds return
+    # 0, while cancellation/dismissal commonly returns -2 with empty text.
+    # Trust a non-empty text payload instead of treating -1 as cancellation.
     text = payload.get("text")
-    if not isinstance(text, str) or not text.strip():
-        add_message("SYSTEM", "Hộp nhập tiếng Việt đang để trống.")
+    if isinstance(text, str):
+        text = unicodedata.normalize("NFC", text.strip())
+    else:
+        text = ""
+    code = payload.get("code")
+    if not text:
+        if code in (-2, "-2"):
+            add_message("SYSTEM", "Đại ca đã đóng hoặc hủy hộp nhập tiếng Việt; chưa có nội dung nào được gửi.")
+        else:
+            add_message("SYSTEM", "Hộp nhập tiếng Việt đang để trống.")
         return
     chat_box.text = unicodedata.normalize("NFC", text.strip())
     if app is not None:
