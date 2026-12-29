@@ -4,12 +4,15 @@ An XcodeGen project specification is provided in `project.yml`. Generate an Xcod
 
 ## Implemented source
 - SwiftUI app shell.
+- HTTPS-only device enrollment and heartbeat API client.
+- Device bearer credential stored in iOS Keychain.
+- Optional upload of hashes for user-selected files to the private server; upload is disabled unless the user turns it on.
 - User-selected file hashing with CryptoKit SHA-256 using security-scoped file access.
 - ReplayKit system broadcast picker and Broadcast Upload Extension entry point.
 - Broadcast extension receives video sample callbacks only after the user explicitly starts a broadcast through iOS; this milestone discards frames and does not upload or persist them.
 
 ## Not implemented
-- Remote live view, WebRTC transport, device enrollment integration, or firewall filtering.
+- Remote live view/WebRTC transport or firewall filtering.
 - General scan of other apps' private files. iOS sandbox does not permit that.
 - Network Extension. This requires the relevant Apple entitlement and user authorization.
 - App signing, TestFlight distribution, and physical-device QA.

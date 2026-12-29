@@ -73,6 +73,7 @@ class ScanFindingPayload(BaseModel):
     package_name: str = Field(min_length=1, max_length=255)
     app_label: str = Field(min_length=1, max_length=160)
     apk_sha256: str | None = Field(default=None, pattern=r"^[a-fA-F0-9]{64}$")
+    file_sha256: str | None = Field(default=None, pattern=r"^[a-fA-F0-9]{64}$")
     signer_sha256: str | None = Field(default=None, pattern=r"^[a-fA-F0-9]{64}$")
     risk: Literal["low", "medium", "high", "unknown"]
     reasons: list[str] = Field(default_factory=list, max_length=20)
