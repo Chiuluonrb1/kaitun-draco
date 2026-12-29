@@ -1668,11 +1668,6 @@ def send_message() -> None:
     chat_box.text = ""
     add_message("YOU", value)
     task_queue.put(value)
-    add_message(
-        "SYSTEM",
-        "Đã nhận tin và xếp hàng. ChatGPT/Gemini xử lý lần lượt từng lượt; "
-        "mày vẫn có thể gửi tin tiếp theo trong lúc chờ."
-    )
 
 
 def build_app() -> Application:
