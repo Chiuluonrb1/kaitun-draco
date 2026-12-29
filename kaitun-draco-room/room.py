@@ -1449,7 +1449,7 @@ def _export_termux_source_zip() -> None:
         re.compile(rb"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
         re.compile(
             rb"(?i)(?:api[_-]?key|access[_-]?token|client[_-]?secret|password)"
-            rb"\\s*[\"']?\\s*[:=]\\s*[\"'][^\"']{8,}"
+            rb"\s*[\"']?\s*[:=]\s*[\"'][^\"']{8,}"
         ),
     )
 
