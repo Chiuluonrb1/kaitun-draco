@@ -20,6 +20,7 @@ A lightweight, on-demand menu for Android Termux.
 4. Read-only Git status for known local project directories.
 5. List the top level of Termux HOME.
 6. Check available Termux commands.
+7. HRB Firewall project manager: status, safe workspace initialization, platform plan, and folder opening.
 0. Exit.
 
 ## Install on Termux
@@ -48,3 +49,17 @@ Timestamped .bak.* files are left untouched and can be restored manually.
 Designed for Termux with Python 3.9+ and a standard Android /proc/meminfo.
 Missing optional tools (termux-battery-status or git) are reported without
 installing packages automatically.
+
+## HRB Firewall manager
+
+Select menu item 7 in `hrb-center`.
+
+- Configuration: Deep Scan and Multi Admin.
+- Platforms: Android, iOS, and HRB Private Server.
+- The submenu can inspect the workspace, initialize `~/hrb-firewall` without
+  overwriting existing files, display the implementation constraints, and
+  request opening the workspace folder.
+- It does not install or claim to deliver a finished APK, iOS app, firewall,
+  antivirus engine, or production server. Those components require separate
+  implementation, platform permissions/entitlements, and security testing.
+- Screen sharing must be explicitly started and authorized by the device user.
