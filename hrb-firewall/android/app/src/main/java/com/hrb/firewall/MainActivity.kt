@@ -13,6 +13,7 @@ import android.Manifest
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -26,6 +27,7 @@ class MainActivity : Activity() {
     private lateinit var deviceName: EditText
     private lateinit var blockedDomains: EditText
     private lateinit var revokeDeviceButton: Button
+    private lateinit var uploadScanResults: CheckBox
     private var pendingBlockedDomains: ArrayList<String> = arrayListOf()
     private val executor = Executors.newSingleThreadExecutor()
     private val tokenStore by lazy { SecureTokenStore(this) }
@@ -43,7 +45,7 @@ class MainActivity : Activity() {
         }
         val title = TextView(this).apply { text = "HRB FIREWALL"; textSize = 26f }
         status = TextView(this).apply {
-            text = "Deep Scan cục bộ • đăng ký máy chủ riêng • chia sẻ màn hình theo quyền hệ thống."
+            text = "Deep Scan kiểm tra metadata, quyền và hash APK. Không gửi file gốc; gửi hash/kết quả chỉ khi bạn bật tùy chọn bên dưới."
             textSize = 14f
             setPadding(0, 20, 0, 20)
         }
@@ -51,6 +53,10 @@ class MainActivity : Activity() {
         deviceName = field("Tên thiết bị", Build.MODEL ?: "Android device")
         inviteCode = field("Mã đăng ký một lần", "")
         blockedDomains = field("Tên miền cần chặn, cách nhau bằng dấu phẩy", "")
+        uploadScanResults = CheckBox(this).apply {
+            text = "Cho phép gửi hash và kết quả Deep Scan về HRB Server"
+            isChecked = false
+        }
         val enroll = Button(this).apply {
             text = "Đăng ký thiết bị với HRB Server"
             setOnClickListener { enrollDevice() }
@@ -100,7 +106,7 @@ class MainActivity : Activity() {
                 status.text = "Đã gửi yêu cầu dừng chia sẻ."
             }
         }
-        listOf(title, status, serverUrl, deviceName, inviteCode, enroll, revokeDeviceButton, scan, scanApk, blockedDomains, startDns, stopDns, share, stop).forEach { view ->
+        listOf(title, status, serverUrl, deviceName, inviteCode, enroll, revokeDeviceButton, uploadScanResults, scan, scanApk, blockedDomains, startDns, stopDns, share, stop).forEach { view ->
             layout.addView(view, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = 14
             })
@@ -203,6 +209,7 @@ class MainActivity : Activity() {
 
     private fun scanSelectedApk(uri: Uri) {
         val credential = tokenStore.read()
+        val upload = uploadScanResults.isChecked
         val url = serverUrl.text.toString().trim()
         status.text = "Đang sao chép APK tạm thời để quét. File sẽ bị xóa khỏi cache sau khi hoàn tất."
         executor.execute {
@@ -215,13 +222,17 @@ class MainActivity : Activity() {
                     mediumRisk = if (finding.risk == "medium") 1 else 0,
                     findings = listOf(finding)
                 )
-                if (credential != null) HRBApiClient(url).uploadDeepScan(credential, summary)
+                if (credential != null && upload) HRBApiClient(url).uploadDeepScan(credential, summary)
                 finding
             }
             runOnUiThread {
                 status.text = result.fold(
                     onSuccess = { finding ->
-                        val sent = if (credential != null) "Đã gửi hash/kết quả về HRB Server." else "Chưa đăng ký HRB Server; kết quả chỉ ở máy."
+                        val sent = when {
+                            credential == null -> "Chưa đăng ký HRB Server; kết quả chỉ ở máy."
+                            !upload -> "Bạn chưa bật tùy chọn gửi; kết quả chỉ ở máy."
+                            else -> "Đã gửi hash/kết quả về HRB Server."
+                        }
                         "APK: ${finding.appLabel} · mức ${finding.risk}. ${finding.reasons.joinToString("; ")}. ${sent}"
                     },
                     onFailure = { "Không thể quét APK: ${it.message ?: it.javaClass.simpleName}" }
@@ -232,12 +243,13 @@ class MainActivity : Activity() {
 
     private fun runDeepScan() {
         val credential = tokenStore.read()
+        val upload = uploadScanResults.isChecked
         val url = serverUrl.text.toString().trim()
         status.text = "Đang kiểm kê và quét tĩnh APK. Có thể mất thời gian..."
         executor.execute {
             val result = runCatching {
                 val summary = ApkScanEngine(this).deepScanInstalledApps()
-                if (credential != null) {
+                if (credential != null && upload) {
                     HRBApiClient(url).uploadDeepScan(credential, summary)
                 }
                 summary
@@ -245,7 +257,11 @@ class MainActivity : Activity() {
             runOnUiThread {
                 status.text = result.fold(
                     onSuccess = { summary ->
-                        val sent = if (credential != null) "Kết quả đã gửi về HRB Server." else "Chưa đăng ký máy chủ; kết quả chỉ xử lý cục bộ."
+                        val sent = when {
+                            credential == null -> "Chưa đăng ký máy chủ; kết quả chỉ xử lý cục bộ."
+                            !upload -> "Bạn chưa bật tùy chọn gửi; kết quả chỉ ở máy."
+                            else -> "Kết quả đã gửi về HRB Server."
+                        }
                         "Đã kiểm tra ${summary.scanned} ứng dụng; đọc được APK ${summary.readable}; " +
                             "heuristic mức cao ${summary.highRisk}, mức vừa ${summary.mediumRisk}. ${sent} " +
                             "Đây không phải kết luận virus; chưa có cloud reputation/signature feed."
