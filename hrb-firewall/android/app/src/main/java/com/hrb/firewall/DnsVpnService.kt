@@ -159,6 +159,7 @@ class DnsVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        stopRequested = true
         running.set(false)
         runCatching { tun?.close() }
         tun = null
