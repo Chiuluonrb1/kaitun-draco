@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -eo pipefail
 REPO="Chiuluonrb1/kaitun-draco"
 BRANCH="feature/hrb-control-center"
 SCRIPT_URL="https://raw.githubusercontent.com/$REPO/$BRANCH/termux-control-center/control_center.py"
@@ -26,7 +26,7 @@ mkdir -p "$PREFIX/bin"
 cp "$TMP" "$NEW"
 chmod 700 "$NEW"
 if [ -f "$DEST" ]; then
-    BACKUP="$DEST.bak.$(date +%Y%m%d-%H%M%S)"
+    BACKUP="$DEST.bak.$(date +%Y%m%d-%H%M%S)-$$"
     cp "$DEST" "$BACKUP"
     echo "Da sao luu ban cu: $BACKUP"
 fi
