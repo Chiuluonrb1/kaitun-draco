@@ -144,6 +144,8 @@ class ApkScanEngine(private val context: Context) {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    companion object { private const val MAX_SELECTED_APK_BYTES = 200L * 1024 * 1024 }\n\n    private fun sha256(bytes: ByteArray): String =
+    companion object { private const val MAX_SELECTED_APK_BYTES = 200L * 1024 * 1024 }
+
+    private fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 }
