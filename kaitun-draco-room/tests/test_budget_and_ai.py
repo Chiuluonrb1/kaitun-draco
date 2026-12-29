@@ -888,7 +888,7 @@ class OfflineInstallerTests(unittest.TestCase):
         self.assertIn("Qwen3-0.6B-Q4_K_M.gguf", text)
         self.assertIn("llama-server", text)
         self.assertIn("LLAMA_BUILD_SERVER=ON", text)
-        self.assertIn("https://huggingface.co/tensorblock/", text)
+        self.assertIn("https://huggingface.co/SandLogicTechnologies/Qwen3-GGUF/resolve/main/", text)
 
 
     def test_ensure_local_server_starts_llama_cpp_when_not_running(self):
