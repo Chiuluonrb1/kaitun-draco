@@ -386,6 +386,50 @@ class GPTGeminiDebateTests(unittest.TestCase):
         self.assertEqual(visible, "Đây là file.\n\nXong.")
 
 
+class RoomCommandAndFileTests(unittest.TestCase):
+    def test_lichsu_command_shows_saved_history(self):
+        import room
+        with patch.object(room.storage, "count_messages", return_value=4), \
+             patch.object(room.storage, "get_history", return_value=[
+                 {"sender": "YOU", "content": "Xin chào", "created_at": "2026-12-29T09:00:00+00:00"}
+             ]), patch.object(room, "add_message") as add:
+            self.assertTrue(room.handle_command("/lichsu"))
+        self.assertIn("Tổng đã lưu: 4 tin", add.call_args.args[1])
+        self.assertIn("Xin chào", add.call_args.args[1])
+
+    def test_file_command_opens_android_picker(self):
+        import room
+        with patch.object(room, "pick_and_attach_file") as picker:
+            self.assertTrue(room.handle_command("/file"))
+        picker.assert_called_once_with()
+
+    def test_generated_text_file_is_saved_in_downloads(self):
+        import room
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            (home / "storage" / "downloads").mkdir(parents=True)
+            with patch.object(room.Path, "home", return_value=home), patch.object(room, "add_message") as add:
+                visible = room._save_generated_files(
+                    "Đây là file.\n<<FILE: hello.py>>\nprint('xin chào')\n<<END FILE>>",
+                    "GPT",
+                )
+            target = home / "storage" / "downloads" / "AI-Room" / "hello.py"
+            self.assertEqual(visible, "Đây là file.")
+            self.assertEqual(target.read_text(encoding="utf-8"), "print('xin chào')")
+            add.assert_called_once()
+            self.assertEqual(add.call_args.args[0], "FILE_OUT")
+
+    def test_shell_installer_creates_slash_functions(self):
+        import room
+        with tempfile.TemporaryDirectory() as temp:
+            with patch.object(room.Path, "home", return_value=Path(temp)), patch("builtins.print"):
+                room.install_shell_commands()
+            profile = (Path(temp) / ".bash_profile").read_text(encoding="utf-8")
+            self.assertIn("/menu() {", profile)
+            self.assertIn("/chat() {", profile)
+            self.assertIn("/lichsu() {", profile)
+
+
 class VietnameseUnicodeAndChatDisplayTests(unittest.TestCase):
     def test_vietnamese_text_survives_sqlite_render_and_txt_export(self):
         import room
