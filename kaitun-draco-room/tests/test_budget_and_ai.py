@@ -383,7 +383,7 @@ class GPTGeminiDebateTests(unittest.TestCase):
         answer = "Đây là file.\n<<FILE: hello.py>>\nprint('xin chào')\n<<END FILE>>\nXong."
         visible, files = room._extract_file_blocks(answer)
         self.assertEqual(files, [("hello.py", "print('xin chào')")])
-        self.assertEqual(visible, "Đây là file.\\n\\nXong.")
+        self.assertEqual(visible, "Đây là file.\n\nXong.")
 
 
 class VietnameseUnicodeAndChatDisplayTests(unittest.TestCase):
