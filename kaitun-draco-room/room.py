@@ -1442,6 +1442,16 @@ def _export_termux_source_zip() -> None:
         ".db", ".sqlite", ".sqlite3", ".pem", ".p12", ".pfx",
         ".jks", ".keystore", ".key", ".log", ".zip", ".7z", ".rar",
     }
+    secret_content_patterns = (
+        re.compile(rb"sk-[A-Za-z0-9_-]{20,}"),
+        re.compile(rb"AIza[0-9A-Za-z_-]{30,}"),
+        re.compile(rb"gh[pousr]_[A-Za-z0-9]{20,}"),
+        re.compile(rb"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+        re.compile(
+            rb"(?i)(?:api[_-]?key|access[_-]?token|client[_-]?secret|password)"
+            rb"\\s*[\"']?\\s*[:=]\\s*[\"'][^\"']{8,}"
+        ),
+    )
 
     downloads = home / "storage" / "downloads"
     if not downloads.is_dir():
@@ -1475,7 +1485,10 @@ def _export_termux_source_zip() -> None:
                         if size > 20 * 1024 * 1024 or total_bytes + size > 200 * 1024 * 1024:
                             skipped_large += 1
                             continue
-                        archive.write(source, arcname=source.relative_to(home).as_posix())
+                        raw = source.read_bytes()
+                        if any(pattern.search(raw) for pattern in secret_content_patterns):
+                            continue
+                        archive.writestr(source.relative_to(home).as_posix(), raw)
                         count += 1
                         total_bytes += size
                     except (OSError, ValueError):
