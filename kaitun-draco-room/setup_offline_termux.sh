@@ -2,12 +2,14 @@
 set -Eeuo pipefail
 
 MODEL_NAME="Qwen3-0.6B-Q4_K_M.gguf"
+REMOTE_MODEL_NAME="Qwen_Qwen3-0.6B-Q4_K_M.gguf"
+MODEL_SHA256="9acfc1e001311f34b4252001b626f2e466d592a42065f66571bff3790d4e1b14"
 MODEL_DIR="$HOME/models"
 MODEL_PATH="$MODEL_DIR/$MODEL_NAME"
 LLAMA_DIR="$HOME/llama.cpp"
 BUILD_DIR="$LLAMA_DIR/build"
 SERVER_BIN="$BUILD_DIR/bin/llama-server"
-MODEL_URL="https://huggingface.co/tensorblock/Qwen_Qwen3-0.6B-GGUF/resolve/main/$MODEL_NAME?download=true"
+MODEL_URL="https://huggingface.co/SandLogicTechnologies/Qwen3-GGUF/resolve/main/$REMOTE_MODEL_NAME"
 
 fail() {
     printf '\nLOI: %s\n' "$*" >&2
@@ -44,7 +46,7 @@ cmake --build "$BUILD_DIR" --target llama-server -j2
 [ -x "$SERVER_BIN" ] || fail "Khong tim thay llama-server sau khi build: $SERVER_BIN"
 
 mkdir -p "$MODEL_DIR"
-if [ ! -f "$MODEL_PATH" ] || [ "$(wc -c < "$MODEL_PATH")" -lt 400000000 ]; then
+if [ ! -f "$MODEL_PATH" ] || ! printf '%s  %s\n' "$MODEL_SHA256" "$MODEL_PATH" | sha256sum -c - >/dev/null 2>&1; then
     tmp="$MODEL_PATH.download"
     rm -f "$tmp"
     curl -fL --retry 3 --retry-delay 2 "$MODEL_URL" -o "$tmp"
@@ -52,6 +54,10 @@ if [ ! -f "$MODEL_PATH" ] || [ "$(wc -c < "$MODEL_PATH")" -lt 400000000 ]; then
     [ "$size" -ge 400000000 ] && [ "$size" -le 600000000 ] || {
         rm -f "$tmp"
         fail "Dung luong model khong hop le ($size bytes); da huy file tai loi."
+    }
+    printf '%s  %s\n' "$MODEL_SHA256" "$tmp" | sha256sum -c - >/dev/null || {
+        rm -f "$tmp"
+        fail "SHA256 khong khop; da huy file tai ve."
     }
     mv "$tmp" "$MODEL_PATH"
 fi
