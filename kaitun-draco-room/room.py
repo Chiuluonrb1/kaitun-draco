@@ -1179,26 +1179,53 @@ def control_menu() -> None:
 
 
 def install_shell_commands() -> None:
+    # Bind commands to the exact room.py being executed. Never assume the
+    # project lives directly at ~/kaitun-draco-room: users may run it from
+    # ~/kaitun-draco-repo/kaitun-draco-room or another checkout.
+    script_path = Path(__file__).resolve()
+    quoted_script = "'" + str(script_path).replace("'", "'\\''") + "'"
     block = (
-        "\n# >>> KAITUN DRACO AI ROOM COMMANDS >>>\n"
-        '/menu() { python "$HOME/kaitun-draco-room/room.py" --menu; }\n'
-        '/chat() { python "$HOME/kaitun-draco-room/room.py" --chat; }\n'
-        '/lichsu() { python "$HOME/kaitun-draco-room/room.py" --history; }\n'
-        "# <<< KAITUN DRACO AI ROOM COMMANDS <<<\n"
+        "# >>> KAITUN DRACO AI ROOM COMMANDS >>>\n"
+        f'/menu() {{ python {quoted_script} --menu; }}\n'
+        f'/chat() {{ python {quoted_script} --chat; }}\n'
+        f'/lichsu() {{ python {quoted_script} --history; }}\n'
+        "# <<< KAITUN DRACO AI ROOM COMMANDS <<<"
     )
+    start_marker = "# >>> KAITUN DRACO AI ROOM COMMANDS >>>"
+    end_marker = "# <<< KAITUN DRACO AI ROOM COMMANDS <<<"
     for filename in (".bashrc", ".bash_profile"):
         target = Path.home() / filename
         existing = target.read_text(encoding="utf-8") if target.exists() else ""
-        if "# >>> KAITUN DRACO AI ROOM COMMANDS >>>" in existing:
-            print("Đã có lệnh trong", filename)
+        start = existing.find(start_marker)
+        if start >= 0:
+            end = existing.find(end_marker, start)
+            if end < 0:
+                raise RuntimeError(
+                    f"Khối lệnh trong {filename} bị thiếu dấu kết thúc; "
+                    "không sửa để tránh làm hỏng cấu hình shell."
+                )
+            end += len(end_marker)
+            updated = existing[:start] + block + existing[end:]
+            if updated == existing:
+                print("Lệnh đã trỏ đúng file trong", filename)
+                continue
+            backup = target.with_name(
+                target.name + ".backup-" + datetime.now().strftime("%Y%m%d-%H%M%S")
+            )
+            shutil.copy2(target, backup)
+            target.write_text(updated, encoding="utf-8")
+            print("Đã sửa đường dẫn lệnh trong", filename, "(đã sao lưu:", backup, ")")
             continue
         if target.exists():
-            backup = target.with_name(target.name + ".backup-" + datetime.now().strftime("%Y%m%d-%H%M%S"))
+            backup = target.with_name(
+                target.name + ".backup-" + datetime.now().strftime("%Y%m%d-%H%M%S")
+            )
             shutil.copy2(target, backup)
             print("Sao lưu:", backup)
-        target.write_text(block + "\n" + existing.lstrip(), encoding="utf-8")
+        prefix = block + "\n\n"
+        target.write_text(prefix + existing.lstrip(), encoding="utf-8")
         print("Đã thêm lệnh vào", target)
-    print("Đã cài /menu, /chat và /lichsu trước lệnh tự khởi động. Mở lại Termux hoặc nạp lại shell config.")
+    print("Đã cài /menu, /chat và /lichsu theo đúng vị trí room.py đang chạy. Mở lại Termux hoặc nạp lại shell config.")
 
 
 def handle_command(command: str) -> bool:
