@@ -1,0 +1,24 @@
+name: HRB iOS Swift syntax
+on:
+  push:
+    branches: [feature/hrb-control-center]
+    paths:
+      - "hrb-firewall/ios/**"
+      - ".github/workflows/hrb-ios-syntax.yml"
+  pull_request:
+    branches: [feature/hrb-control-center]
+    paths:
+      - "hrb-firewall/ios/**"
+      - ".github/workflows/hrb-ios-syntax.yml"
+permissions:
+  contents: read
+jobs:
+  swift-syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: "6.0"
+      - name: Parse Swift sources
+        run: swiftc -frontend -parse hrb-firewall/ios/App/*.swift hrb-firewall/ios/BroadcastExtension/*.swift
