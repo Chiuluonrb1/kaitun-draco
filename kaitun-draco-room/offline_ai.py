@@ -95,6 +95,17 @@ def _is_server_healthy(endpoint: str) -> bool:
         return False
 
 
+def _startup_log_detail(log_path: Path, start_offset: int) -> str:
+    """Read only this startup attempt's log tail; old attempts stay distinguishable."""
+    try:
+        with log_path.open("rb") as stream:
+            stream.seek(max(0, start_offset))
+            raw = stream.read()[-2400:]
+        return raw.decode("utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+
+
 def _ensure_local_server(endpoint: str, model: str, timeout: int) -> None:
     """Start the local llama.cpp server on demand, never on a non-loopback host."""
     if _is_server_healthy(endpoint):
@@ -141,16 +152,21 @@ def _ensure_local_server(endpoint: str, model: str, timeout: int) -> None:
         except OSError:
             pass
         log_path = log_dir / "llama-server.log"
+        try:
+            start_offset = log_path.stat().st_size
+        except OSError:
+            start_offset = 0
         command = [
             str(server_bin), "-m", str(model_path),
             "--alias", model,
             "--host", host, "--port", str(port),
             "--parallel", "1",
             "-c", str(context), "-t", str(threads),
+            "-b", "128", "-ub", "64",
         ]
         try:
             with log_path.open("ab") as log_stream:
-                subprocess.Popen(
+                process = subprocess.Popen(
                     command,
                     stdin=subprocess.DEVNULL,
                     stdout=log_stream,
@@ -166,15 +182,32 @@ def _ensure_local_server(endpoint: str, model: str, timeout: int) -> None:
         while time.monotonic() < deadline:
             if _is_server_healthy(endpoint):
                 return
+            exit_code = process.poll()
+            if exit_code is not None:
+                detail = _startup_log_detail(log_path, start_offset)
+                message = (
+                    f"llama-server đã tự thoát trong lúc nạp model (mã thoát {exit_code})."
+                )
+                if detail:
+                    message += " Nhật ký lần chạy này: " + detail[-1600:]
+                else:
+                    message += " Không có log mới; kiểm tra Android có dừng tiến trình vì thiếu RAM không."
+                raise RuntimeError(message)
             time.sleep(1)
-        try:
-            detail = log_path.read_text(encoding="utf-8", errors="replace")[-700:]
-        except OSError:
-            detail = ""
-        raise RuntimeError(
-            "llama-server không sẵn sàng sau khi khởi động. "
-            + (detail.strip()[-500:] if detail.strip() else "Kiểm tra dung lượng/RAM và file model.")
-        )
+
+        detail = _startup_log_detail(log_path, start_offset)
+        exit_code = process.poll()
+        if exit_code is not None:
+            message = f"llama-server đã thoát (mã {exit_code}) trước khi sẵn sàng."
+        else:
+            message = (
+                f"llama-server chưa sẵn sàng sau {startup_timeout}s; tiến trình vẫn còn chạy."
+            )
+        if detail:
+            message += " Nhật ký lần chạy này: " + detail[-1600:]
+        else:
+            message += " Không có log mới; kiểm tra dung lượng/RAM và file model."
+        raise RuntimeError(message)
 
 
 def _conversation() -> list[dict[str, str]]:
