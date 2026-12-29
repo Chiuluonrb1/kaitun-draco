@@ -1313,3 +1313,33 @@ class VietnameseDialogInputTests(unittest.TestCase):
         finally:
             room.chat_box = original_box
             room.app = original_app
+
+
+class TermuxSourceZipTests(unittest.TestCase):
+    def test_filezip_includes_source_and_excludes_credentials_and_database(self):
+        import zipfile
+        import room
+
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            (home / "project").mkdir()
+            (home / "project" / "sample.py").write_text("print('safe')", encoding="utf-8")
+            (home / "project" / ".env").write_text("API_KEY=do-not-export", encoding="utf-8")
+            (home / "project" / "github_token.txt").write_text("secret-token", encoding="utf-8")
+            (home / "project" / "room.sqlite3").write_bytes(b"private-db")
+            (home / "storage" / "downloads").mkdir(parents=True)
+
+            with patch.object(Path, "home", return_value=home), patch.object(
+                room, "add_message"
+            ) as add_message:
+                room._export_termux_source_zip()
+
+            archives = list((home / "storage" / "downloads").glob("Termux-Code-*.zip"))
+            self.assertEqual(len(archives), 1)
+            with zipfile.ZipFile(archives[0]) as archive:
+                names = archive.namelist()
+                self.assertIn("project/sample.py", names)
+                self.assertFalse(any(name.endswith(".env") for name in names))
+                self.assertFalse(any("token" in name.lower() for name in names))
+                self.assertFalse(any(name.endswith(".sqlite3") for name in names))
+            add_message.assert_called_once()
