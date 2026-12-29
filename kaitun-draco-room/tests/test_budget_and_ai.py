@@ -1081,3 +1081,32 @@ class OfflineInstallerTests(unittest.TestCase):
             self.assertIn("test-local-model", args)
             self.assertIn(str(model), args)
             self.assertTrue((log_dir / "llama-server.log").is_file())
+
+
+class ShellCommandInstallTests(unittest.TestCase):
+    def test_shell_commands_use_current_room_path_and_replace_stale_path(self):
+        import room
+
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            stale = "/data/data/com.termux/files/home/kaitun-draco-room/room.py"
+            old_block = (
+                "# >>> KAITUN DRACO AI ROOM COMMANDS >>>\\n"
+                f'/menu() {{ python "{stale}" --menu; }}\\n'
+                f'/chat() {{ python "{stale}" --chat; }}\\n'
+                f'/lichsu() {{ python "{stale}" --history; }}\\n'
+                "# <<< KAITUN DRACO AI ROOM COMMANDS <<<\\n"
+            )
+            for filename in (".bashrc", ".bash_profile"):
+                (home / filename).write_text(old_block + "echo startup\\n", encoding="utf-8")
+
+            with patch.object(room.Path, "home", return_value=home):
+                room.install_shell_commands()
+
+            expected = str(Path(room.__file__).resolve())
+            for filename in (".bashrc", ".bash_profile"):
+                content = (home / filename).read_text(encoding="utf-8")
+                self.assertIn(expected, content)
+                self.assertNotIn(stale, content)
+                self.assertIn("echo startup", content)
+                self.assertEqual(content.count("# >>> KAITUN DRACO AI ROOM COMMANDS >>>"), 1)
