@@ -17,7 +17,7 @@ Target: Kotlin, Android 11+ (minSdk 30), compile SDK 35.
 - App signing, release APK, and physical-device QA.
 
 ## DNS filter limits
-- The DNS blocklist is manually entered on the device; no signed threat-intelligence feed is connected yet.
+- Local DNS rules are entered on the device; server rules are managed in the dashboard and fetched on VPN start. No signed threat-intelligence feed or live push is connected yet.
 - DNS-over-HTTPS, DNS-over-TLS, hard-coded resolver apps, and some IPv6 DNS paths may bypass this limited filter.
 - It does not decrypt HTTPS, inspect packet payloads, or claim to filter all network traffic.
 - Upstream DNS is sent to 1.1.1.1 over UDP; do not treat this as a privacy-preserving encrypted DNS tunnel.

@@ -36,3 +36,8 @@ export type ScreenSession = {
   session_id: string; device_id: string; device_name: string; state: string;
   created_at: string; started_at: string; ended_at: string;
 };
+
+export type FirewallRule = {
+  id: string; domain: string; category: string; note: string; enabled: boolean;
+  created_at: string; updated_at: string;
+};

@@ -23,7 +23,7 @@
 - Kotlin app source and CI build.
 - Installed-app inventory and user-selected APK scanning, SHA-256 for readable APKs, signing-certificate digest, and static permission heuristics. Selected APKs are deleted from temporary cache after scan. Results may be partial where Android blocks APK access.
 - HTTPS device enrollment; credential encrypted with Android Keystore; heartbeat and opt-in Deep Scan result upload (disabled by default).
-- A limited DNS-only VpnService: user enters domains to block; only DNS requests to the synthetic resolver traverse the TUN interface. Other IP traffic is not routed through HRB.
+- A limited DNS-only VpnService: user-entered and admin-managed domains are blocked; only DNS requests to the synthetic resolver traverse the TUN interface. Other IP traffic is not routed through HRB.
 - MediaProjection consent/foreground-service test path. It discards frames locally; no video is sent or stored.
 
 ### iOS
@@ -33,7 +33,7 @@
 - ReplayKit broadcast picker and extension entry point. The extension currently discards frames; no remote video is sent or stored.
 
 ### Dashboard
-- React + TypeScript admin console: login, MFA controls, device list/revocation, one-time enrollment tokens, admin creation/MFA reset, scan history, and audit view.
+- React + TypeScript admin console: login, MFA controls, device list/revocation, one-time enrollment tokens, admin creation/MFA reset, DNS domain-rule management, scan history, and audit view.
 - Bearer token is kept in page memory, not localStorage.
 
 ## Platform limits that remain

@@ -31,6 +31,15 @@ class HRBApiClient(baseUrl: String) {
         post("/v1/device/revoke", JSONObject(), deviceCredential)
     }
 
+
+    fun fetchFirewallRules(deviceCredential: String): List<String> {
+        val response = get("/v1/device/firewall/rules", deviceCredential)
+        val domains = response.optJSONArray("domains") ?: JSONArray()
+        return (0 until domains.length()).mapNotNull { index ->
+            domains.optString(index).takeIf { it.isNotBlank() }
+        }
+    }
+
     fun uploadDeepScan(deviceCredential: String, summary: ScanSummary) {
         val findings = JSONArray()
         summary.findings.forEach { finding ->
@@ -52,6 +61,28 @@ class HRBApiClient(baseUrl: String) {
             .put("completed_at", Instant.now().toString())
             .put("findings", findings)
         post("/v1/scans", payload, deviceCredential)
+    }
+
+
+    private fun get(path: String, bearer: String): JSONObject {
+        val connection = URL(base + path).openConnection() as HttpURLConnection
+        connection.requestMethod = "GET"
+        connection.connectTimeout = 10_000
+        connection.readTimeout = 10_000
+        connection.setRequestProperty("Accept", "application/json")
+        connection.setRequestProperty("Authorization", "Bearer $bearer")
+        try {
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                val detail = runCatching { JSONObject(body).optString("detail") }.getOrDefault("")
+                throw IllegalStateException(if (detail.isNotBlank()) detail else "Server error HTTP $code")
+            }
+            return JSONObject(body)
+        } finally {
+            connection.disconnect()
+        }
     }
 
     private fun post(path: String, payload: JSONObject, bearer: String?): JSONObject {

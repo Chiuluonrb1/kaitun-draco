@@ -23,22 +23,42 @@ import java.util.concurrent.atomic.AtomicBoolean
 class DnsVpnService : VpnService() {
     private val running = AtomicBoolean(false)
     private val executor = Executors.newSingleThreadExecutor()
+    private val networkExecutor = Executors.newSingleThreadExecutor()
     private var tun: ParcelFileDescriptor? = null
     @Volatile private var blockedDomains: Set<String> = emptySet()
+    @Volatile private var stopRequested = false
 
     override fun onBind(intent: Intent?) = super.onBind(intent)
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            stopRequested = true
             stopDnsVpn()
             return START_NOT_STICKY
         }
+        stopRequested = false
         val domains = intent?.getStringArrayListExtra(EXTRA_BLOCKED_DOMAINS).orEmpty()
-        blockedDomains = domains.map { it.trim().trimEnd('.').lowercase() }
+        val localDomains = domains.map { it.trim().trimEnd('.').lowercase() }
             .filter { it.isNotBlank() && it.length <= 253 && it.contains('.') }
-            .toSet()
+        blockedDomains = localDomains.toSet()
+        val serverUrl = intent?.getStringExtra(EXTRA_SERVER_URL)
+        val deviceCredential = intent?.getStringExtra(EXTRA_DEVICE_CREDENTIAL)
         startAsForeground()
-        startDnsVpn()
+        if (!serverUrl.isNullOrBlank() && !deviceCredential.isNullOrBlank()) {
+            networkExecutor.execute {
+                val remoteRules = runCatching { HRBApiClient(serverUrl).fetchFirewallRules(deviceCredential) }
+                    .getOrDefault(emptyList())
+                if (!stopRequested) {
+                    blockedDomains = (localDomains + remoteRules)
+                        .map { it.trim().trimEnd('.').lowercase() }
+                        .filter { it.isNotBlank() && it.length <= 253 && it.contains('.') }
+                        .toSet()
+                    startDnsVpn()
+                }
+            }
+        } else {
+            startDnsVpn()
+        }
         return START_NOT_STICKY
     }
 
@@ -70,7 +90,7 @@ class DnsVpnService : VpnService() {
     }
 
     private fun startDnsVpn() {
-        if (!running.compareAndSet(false, true)) return
+        if (stopRequested || !running.compareAndSet(false, true)) return
         val descriptor = Builder()
             .setSession("HRB DNS Firewall")
             .setMtu(1500)
@@ -132,6 +152,7 @@ class DnsVpnService : VpnService() {
     }
 
     private fun stopDnsVpn() {
+        stopRequested = true
         running.set(false)
         runCatching { tun?.close() }
         tun = null
@@ -144,6 +165,7 @@ class DnsVpnService : VpnService() {
         runCatching { tun?.close() }
         tun = null
         executor.shutdownNow()
+        networkExecutor.shutdownNow()
         super.onDestroy()
     }
 
@@ -151,6 +173,8 @@ class DnsVpnService : VpnService() {
         const val ACTION_START = "com.hrb.firewall.START_DNS_VPN"
         const val ACTION_STOP = "com.hrb.firewall.STOP_DNS_VPN"
         const val EXTRA_BLOCKED_DOMAINS = "blocked_domains"
+        const val EXTRA_SERVER_URL = "server_url"
+        const val EXTRA_DEVICE_CREDENTIAL = "device_credential"
         private const val TUN_ADDRESS = "10.77.0.1"
         private const val DNS_ADDRESS = "10.77.0.2"
         private const val UPSTREAM_DNS = "1.1.1.1"

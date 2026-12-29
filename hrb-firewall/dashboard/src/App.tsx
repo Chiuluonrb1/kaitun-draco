@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import { API_BASE, api, Admin, Device, AuditEvent, ScanRecord, ScreenSession } from "./api";
+import { API_BASE, api, Admin, Device, AuditEvent, ScanRecord, ScreenSession, FirewallRule } from "./api";
 
 type Identity = { id: string; email: string; role: string; mfa_enabled: boolean };
 type LoginResponse = { access_token: string; token_type: string; expires_in: string };
@@ -20,6 +20,10 @@ export default function App() {
   const [devices, setDevices] = useState<Device[]>([]);
   const [audit, setAudit] = useState<AuditEvent[]>([]);
   const [screenSessions, setScreenSessions] = useState<ScreenSession[]>([]);
+  const [firewallRules, setFirewallRules] = useState<FirewallRule[]>([]);
+  const [ruleDomain, setRuleDomain] = useState("");
+  const [ruleCategory, setRuleCategory] = useState("manual");
+  const [ruleNote, setRuleNote] = useState("");
   const [scanDevice, setScanDevice] = useState<string | null>(null);
   const [scanRows, setScanRows] = useState<ScanRecord[]>([]);
   const [newAdminEmail, setNewAdminEmail] = useState("");
@@ -30,14 +34,16 @@ export default function App() {
   const [busy, setBusy] = useState(false);
 
   const refresh = useCallback(async (auth: string) => {
-    const [deviceRows, auditRows, sessionRows] = await Promise.all([
+    const [deviceRows, auditRows, sessionRows, ruleRows] = await Promise.all([
       api<Device[]>("/v1/devices", auth),
       api<AuditEvent[]>("/v1/audit?limit=50", auth),
-      api<ScreenSession[]>("/v1/screen-sessions", auth)
+      api<ScreenSession[]>("/v1/screen-sessions", auth),
+      api<FirewallRule[]>("/v1/firewall/rules", auth)
     ]);
     setDevices(deviceRows);
     setAudit(auditRows);
     setScreenSessions(sessionRows);
+    setFirewallRules(ruleRows);
     try {
       setAdmins(await api<Admin[]>("/v1/admins", auth));
     } catch {
@@ -79,7 +85,7 @@ export default function App() {
 
   async function handleLogout() {
     if (token) await api("/v1/auth/logout", token, { method: "POST" }).catch(() => undefined);
-    setToken(null); setIdentity(null); setAdmins([]); setDevices([]); setAudit([]); setScreenSessions([]); setInvite(null);
+    setToken(null); setIdentity(null); setAdmins([]); setDevices([]); setAudit([]); setScreenSessions([]); setFirewallRules([]); setInvite(null);
   }
 
   async function createInvite() {
@@ -109,6 +115,40 @@ export default function App() {
   }
 
 
+
+
+  async function createFirewallRule(event: FormEvent) {
+    event.preventDefault();
+    if (!token) return;
+    setBusy(true); setError("");
+    try {
+      await api("/v1/firewall/rules", token, {
+        method: "POST",
+        body: JSON.stringify({ domain: ruleDomain, category: ruleCategory, note: ruleNote })
+      });
+      setRuleDomain(""); setRuleNote("");
+      await refresh(token);
+    } catch (reason) { setError((reason as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  async function toggleFirewallRule(rule: FirewallRule) {
+    if (!token) return;
+    try {
+      await api(`/v1/firewall/rules/${rule.id}`, token, {
+        method: "PATCH", body: JSON.stringify({ enabled: !rule.enabled })
+      });
+      await refresh(token);
+    } catch (reason) { setError((reason as Error).message); }
+  }
+
+  async function deleteFirewallRule(rule: FirewallRule) {
+    if (!token || !window.confirm(`Xóa luật DNS cho ${rule.domain}?`)) return;
+    try {
+      await api(`/v1/firewall/rules/${rule.id}`, token, { method: "DELETE" });
+      await refresh(token);
+    } catch (reason) { setError((reason as Error).message); }
+  }
 
   async function viewScans(device: Device) {
     if (!token) return;
@@ -187,6 +227,7 @@ export default function App() {
   const isOwner = identity.role === "owner";
   const canInvite = isOwner || identity.role === "super_admin";
   const canRevoke = canInvite;
+  const canManageFirewall = ["owner", "super_admin", "security_admin"].includes(identity.role);
 
   return <main className="shell">
     <header className="topbar">
@@ -208,6 +249,21 @@ export default function App() {
       {mfaSecret && <div className="invite"><strong>Thêm secret vào ứng dụng Authenticator, sau đó nhập mã 6 số.</strong><code>{mfaSecret}</code><code>{mfaUri}</code><label>Mã xác thực<input inputMode="numeric" maxLength={6} value={mfaCode} onChange={e => setMfaCode(e.target.value)} /></label><button onClick={confirmMfa}>Xác nhận và bật MFA</button></div>}
       {identity.mfa_enabled && <div className="admin-form"><label>Mật khẩu hiện tại<input type="password" value={disablePassword} onChange={e => setDisablePassword(e.target.value)} /></label><label>Mã Authenticator<input inputMode="numeric" maxLength={6} value={disableCode} onChange={e => setDisableCode(e.target.value)} /></label><button className="danger" onClick={disableMfa}>Tắt MFA</button></div>}
       <small>Giữ bí mật secret Authenticator. Owner có thể reset MFA cho tài khoản quản trị khác nếu người dùng mất thiết bị xác thực.</small>
+    </section>
+
+
+    <section className="panel">
+      <div className="panel-head"><div><h2>Luật DNS Firewall</h2><p>Luật tên miền đồng bộ tới Android khi bật DNS Firewall; không chặn DoH/DoT hoặc toàn bộ lưu lượng IP.</p></div><button className="secondary" onClick={() => refresh(token)}>Làm mới</button></div>
+      {canManageFirewall && <form className="admin-form" onSubmit={createFirewallRule}>
+        <label>Tên miền<input value={ruleDomain} onChange={e => setRuleDomain(e.target.value)} placeholder="phishing.example" required /></label>
+        <label>Nhóm<select value={ruleCategory} onChange={e => setRuleCategory(e.target.value)}><option value="manual">Thủ công</option><option value="malware">Malware</option><option value="phishing">Phishing</option><option value="tracking">Tracking</option></select></label>
+        <label>Ghi chú<input value={ruleNote} onChange={e => setRuleNote(e.target.value)} maxLength={240} /></label>
+        <button disabled={busy}>Thêm luật chặn</button>
+      </form>}
+      <div className="table-wrap"><table><thead><tr><th>Tên miền</th><th>Nhóm</th><th>Ghi chú</th><th>Trạng thái</th><th></th></tr></thead><tbody>
+        {firewallRules.map(rule => <tr key={rule.id}><td>{rule.domain}</td><td>{rule.category}</td><td>{rule.note || "—"}</td><td>{rule.enabled ? "Đang bật" : "Tạm tắt"}</td><td>{canManageFirewall && <><button className="secondary" onClick={() => toggleFirewallRule(rule)}>{rule.enabled ? "Tắt" : "Bật"}</button> <button className="danger" onClick={() => deleteFirewallRule(rule)}>Xóa</button></>}</td></tr>)}
+        {firewallRules.length === 0 && <tr><td colSpan={5} className="empty">Chưa có luật DNS.</td></tr>}
+      </tbody></table></div>
     </section>
 
     <section className="panel">

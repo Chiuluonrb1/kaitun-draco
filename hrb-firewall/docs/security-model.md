@@ -16,7 +16,7 @@
 
 ## Android DNS filtering
 - The current VPNService routes only DNS queries to a synthetic resolver through TUN; ordinary IP traffic is not captured or forwarded by HRB.
-- User-entered domain rules are checked locally. Allowed DNS queries are forwarded to the configured upstream resolver.
+- User-entered and admin-managed domain rules are checked locally. Enrolled Android devices fetch enabled rules over authenticated HTTPS when the DNS filter starts. Allowed DNS queries are forwarded to the configured upstream resolver.
 - DNS-over-HTTPS/TLS, some IPv6 paths, and hard-coded resolver apps may bypass this limited feature. It is not a complete network firewall and does not inspect HTTPS payloads.
 
 ## Screen-session control

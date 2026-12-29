@@ -147,12 +147,19 @@ class MainActivity : Activity() {
     }
 
     private fun launchDnsVpn() {
+        val credential = tokenStore.read()
         val intent = Intent(this, DnsVpnService::class.java).apply {
             action = DnsVpnService.ACTION_START
             putStringArrayListExtra(DnsVpnService.EXTRA_BLOCKED_DOMAINS, pendingBlockedDomains)
+            putExtra(DnsVpnService.EXTRA_SERVER_URL, serverUrl.text.toString().trim())
+            if (credential != null) putExtra(DnsVpnService.EXTRA_DEVICE_CREDENTIAL, credential)
         }
         startForegroundService(intent)
-        status.text = "Đang bật DNS Firewall. Chỉ DNS qua bộ lọc; lưu lượng IP khác không bị chuyển vào VPN."
+        status.text = if (credential != null) {
+            "Đang bật DNS Firewall với luật cục bộ và luật từ HRB Server. Chỉ DNS được lọc; lưu lượng IP khác không đi qua VPN."
+        } else {
+            "Đang bật DNS Firewall với luật cục bộ. Chỉ DNS được lọc; lưu lượng IP khác không đi qua VPN."
+        }
     }
 
     private fun enrollDevice() {
