@@ -411,6 +411,22 @@ class GPTGeminiDebateTests(unittest.TestCase):
         self.assertEqual(visible, "Đây là file.\n\nXong.")
 
 
+    def test_group_turn_uses_local_fallback_when_cloud_provider_fails(self):
+        import room
+
+        with patch.object(room, "ask_chatgpt", side_effect=RuntimeError("cloud unavailable")), \\
+             patch.object(room, "ask_gemini", return_value=("Gemini cloud.", 0.01)), \\
+             patch.object(room.offline_ai, "ask", return_value=("GPT local.", 0.2)) as local, \\
+             patch.object(room, "_review_and_revise") as review, \\
+             patch.object(room, "add_message") as add:
+            room.run_group_turn("Câu hỏi kiểm tra.")
+        local.assert_called_once_with("openai")
+        review.assert_not_called()
+        senders = [call.args[0] for call in add.call_args_list]
+        self.assertIn("GPT_LOCAL", senders)
+        self.assertIn("GEMINI", senders)
+        self.assertTrue(any("Bỏ qua phản biện chéo" in call.args[1] for call in add.call_args_list))
+
     def test_group_turn_stops_before_calling_gemini_after_exit(self):
         import room
         import threading
@@ -465,6 +481,53 @@ class RoomCommandAndFileTests(unittest.TestCase):
             self.assertTrue(room.handle_command("/lichsu"))
         self.assertIn("Tổng đã lưu: 4 tin", add.call_args.args[1])
         self.assertIn("Xin chào", add.call_args.args[1])
+
+    def test_docx_upload_detects_and_extracts_text(self):
+        import io
+        import zipfile
+        import room
+
+        xml = (
+            b'<w:document xmlns:w="urn:word"><w:body><w:p>'
+            b'<w:r><w:t>Xin chao DOCX</w:t></w:r>'
+            b'</w:p></w:body></w:document>'
+        )
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("word/document.xml", xml)
+        raw = buffer.getvalue()
+        self.assertEqual(room._detect_upload_type(raw), ("docx", ".docx"))
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "sample.docx"
+            path.write_bytes(raw)
+            self.assertIn("Xin chao DOCX", room._extract_upload_text(path, "docx"))
+
+    def test_xlsx_upload_detects_and_extracts_shared_string_cells(self):
+        import io
+        import zipfile
+        import room
+
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr(
+                "xl/workbook.xml",
+                b'<workbook xmlns="urn:spreadsheet"><sheets/></workbook>',
+            )
+            archive.writestr(
+                "xl/sharedStrings.xml",
+                b'<sst xmlns="urn:spreadsheet"><si><t>Xin chao XLSX</t></si></sst>',
+            )
+            archive.writestr(
+                "xl/worksheets/sheet1.xml",
+                b'<worksheet xmlns="urn:spreadsheet"><sheetData><row>'
+                b'<c t="s"><v>0</v></c></row></sheetData></worksheet>',
+            )
+        raw = buffer.getvalue()
+        self.assertEqual(room._detect_upload_type(raw), ("xlsx", ".xlsx"))
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "sample.xlsx"
+            path.write_bytes(raw)
+            self.assertIn("Xin chao XLSX", room._extract_upload_text(path, "xlsx"))
 
     def test_office_archive_rejects_oversized_xml_before_parsing(self):
         import io
