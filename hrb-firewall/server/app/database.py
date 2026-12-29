@@ -68,6 +68,19 @@ class EnrollmentToken(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
+class FirewallRule(Base):
+    __tablename__ = "firewall_rules"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    domain: Mapped[str] = mapped_column(String(253), unique=True, index=True)
+    category: Mapped[str] = mapped_column(String(24), default="manual")
+    note: Mapped[str] = mapped_column(String(240), default="")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("admins.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+
 class ScreenConsent(Base):
     __tablename__ = "screen_consents"
     __table_args__ = (UniqueConstraint("device_id", "platform_session_ref", name="uq_screen_consent_device_ref"),)

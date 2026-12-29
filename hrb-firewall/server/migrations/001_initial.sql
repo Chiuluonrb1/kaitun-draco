@@ -75,6 +75,19 @@ CREATE TABLE scan_results (
 );
 CREATE INDEX scan_results_device_completed_idx ON scan_results(device_id, completed_at DESC);
 
+
+CREATE TABLE firewall_rules (
+    id VARCHAR(36) PRIMARY KEY,
+    domain VARCHAR(253) NOT NULL UNIQUE,
+    category VARCHAR(24) NOT NULL CHECK (category IN ('malware','phishing','tracking','manual')),
+    note VARCHAR(240) NOT NULL DEFAULT '',
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    created_by BIGINT NOT NULL REFERENCES admins(id),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX firewall_rules_enabled_domain_idx ON firewall_rules(enabled, domain);
+
 CREATE TABLE screen_consents (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     device_id UUID NOT NULL REFERENCES devices(id),

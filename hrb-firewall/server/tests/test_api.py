@@ -356,3 +356,57 @@ def test_device_can_revoke_its_own_enrollment():
         assert rows.json()[0]["status"] == "revoked"
     finally:
         cleanup(engine, path, old)
+
+
+def test_admin_managed_dns_firewall_rules_sync_to_enrolled_devices():
+    client, owner_token, engine, path, old = make_client(role="owner")
+    try:
+        owner_headers = {"Authorization": "Bearer " + owner_token}
+        invite = client.post("/v1/devices/enrollment-tokens", headers=owner_headers, json={}).json()["enrollment_token"]
+        enrolled = client.post("/v1/devices/enroll", json={
+            "enrollment_token": invite, "display_name": "DNS rule phone", "platform": "android"
+        }).json()
+        device_headers = {"Authorization": "Bearer " + enrolled["device_credential"]}
+
+        created = client.post("/v1/firewall/rules", headers=owner_headers, json={
+            "domain": "  Bad.Example.  ", "category": "phishing", "note": "test rule"
+        })
+        assert created.status_code == 201
+        rule = created.json()
+        assert rule["domain"] == "bad.example"
+
+        duplicate = client.post("/v1/firewall/rules", headers=owner_headers, json={"domain": "bad.example"})
+        assert duplicate.status_code == 409
+        invalid = client.post("/v1/firewall/rules", headers=owner_headers, json={"domain": "https://bad.example"})
+        assert invalid.status_code == 422
+        invalid_ip = client.post("/v1/firewall/rules", headers=owner_headers, json={"domain": "1.1.1.1"})
+        assert invalid_ip.status_code == 422
+
+        synced = client.get("/v1/device/firewall/rules", headers=device_headers)
+        assert synced.status_code == 200
+        assert synced.json()["domains"] == ["bad.example"]
+
+        disabled = client.patch(f"/v1/firewall/rules/{rule['id']}", headers=owner_headers, json={"enabled": False})
+        assert disabled.status_code == 200
+        assert client.get("/v1/device/firewall/rules", headers=device_headers).json()["domains"] == []
+
+        deleted = client.delete(f"/v1/firewall/rules/{rule['id']}", headers=owner_headers)
+        assert deleted.status_code == 200
+        rows = client.get("/v1/firewall/rules", headers=owner_headers)
+        assert rows.status_code == 200
+        assert rows.json() == []
+
+        created_viewer = client.post("/v1/admins", headers=owner_headers, json={
+            "email": "dns-viewer@example.com",
+            "password": "DNS-viewer-password-59",
+            "role": "viewer"
+        })
+        assert created_viewer.status_code == 201
+        login = client.post("/v1/auth/login", json={
+            "email": "dns-viewer@example.com", "password": "DNS-viewer-password-59"
+        })
+        viewer_headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+        denied = client.post("/v1/firewall/rules", headers=viewer_headers, json={"domain": "blocked.example"})
+        assert denied.status_code == 403
+    finally:
+        cleanup(engine, path, old)

@@ -1,6 +1,8 @@
 from datetime import datetime, timedelta, timezone
 import asyncio
+import ipaddress
 import json
+import re
 from hashlib import sha256
 import secrets
 import uuid
@@ -16,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import current_admin, current_device, get_db, require_roles
 from app.config import settings
-from app.database import Admin, AdminSession, AuditEvent, Device, EnrollmentToken, LoginAttempt, ScanResult, ScreenConsent, ScreenSession, ScreenTicket, init_db
+from app.database import Admin, AdminSession, AuditEvent, Device, EnrollmentToken, FirewallRule, LoginAttempt, ScanResult, ScreenConsent, ScreenSession, ScreenTicket, init_db
 from app.policy import Role
 from app.security import decrypt_mfa_secret, encrypt_mfa_secret, generate_totp_secret, hash_password, issue_access_token, verify_access_token, verify_password, verify_totp
 
@@ -88,6 +90,16 @@ class ScanSubmission(BaseModel):
     completed_at: datetime
     findings: list[ScanFindingPayload] = Field(max_length=5000)
 
+
+
+class FirewallRuleRequest(BaseModel):
+    domain: str = Field(min_length=3, max_length=253)
+    category: Literal["malware", "phishing", "tracking", "manual"] = "manual"
+    note: str = Field(default="", max_length=240)
+
+
+class FirewallRuleUpdate(BaseModel):
+    enabled: bool
 
 class ScreenConsentRequest(BaseModel):
     platform_session_ref: str = Field(min_length=12, max_length=128)
@@ -424,6 +436,101 @@ def revoke_device(
         db.commit()
     return {"device_id": device.id, "status": "revoked"}
 
+
+
+
+DOMAIN_RULE_PATTERN = re.compile(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+
+
+@app.get("/v1/firewall/rules", tags=["firewall"])
+def list_firewall_rules(
+    admin: Admin = Depends(require_roles(Role.OWNER, Role.SUPER_ADMIN, Role.SECURITY_ADMIN, Role.VIEWER)),
+    db: Session = Depends(get_db),
+) -> list[dict[str, object]]:
+    rules = db.scalars(select(FirewallRule).order_by(FirewallRule.domain.asc())).all()
+    return [{
+        "id": item.id,
+        "domain": item.domain,
+        "category": item.category,
+        "note": item.note,
+        "enabled": item.enabled,
+        "created_at": item.created_at.isoformat(),
+        "updated_at": item.updated_at.isoformat(),
+    } for item in rules]
+
+
+@app.post("/v1/firewall/rules", status_code=201, tags=["firewall"])
+def create_firewall_rule(
+    request: FirewallRuleRequest,
+    admin: Admin = Depends(require_roles(Role.OWNER, Role.SUPER_ADMIN, Role.SECURITY_ADMIN)),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    domain = request.domain.strip().rstrip(".").lower()
+    if not DOMAIN_RULE_PATTERN.fullmatch(domain):
+        raise HTTPException(status_code=422, detail="Enter a valid DNS domain without wildcard, URL, or IP address")
+    try:
+        ipaddress.ip_address(domain)
+        raise HTTPException(status_code=422, detail="IP addresses are not accepted as domain rules")
+    except ValueError:
+        pass
+    if db.scalar(select(FirewallRule.id).where(FirewallRule.domain == domain)) is not None:
+        raise HTTPException(status_code=409, detail="A rule for this domain already exists")
+    now = datetime.now(timezone.utc)
+    item = FirewallRule(
+        id=str(uuid.uuid4()), domain=domain, category=request.category,
+        note=request.note.strip(), enabled=True, created_by=admin.id,
+        created_at=now, updated_at=now
+    )
+    db.add(item)
+    db.add(AuditEvent(actor_admin_id=admin.id, event_type="firewall.rule_created", outcome="success", details={"domain": domain, "category": request.category}))
+    db.commit()
+    return {"id": item.id, "domain": item.domain, "category": item.category, "note": item.note, "enabled": item.enabled}
+
+
+@app.patch("/v1/firewall/rules/{rule_id}", tags=["firewall"])
+def update_firewall_rule(
+    rule_id: str,
+    request: FirewallRuleUpdate,
+    admin: Admin = Depends(require_roles(Role.OWNER, Role.SUPER_ADMIN, Role.SECURITY_ADMIN)),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    item = db.get(FirewallRule, rule_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Firewall rule not found")
+    item.enabled = request.enabled
+    item.updated_at = datetime.now(timezone.utc)
+    db.add(AuditEvent(actor_admin_id=admin.id, event_type="firewall.rule_updated", outcome="success", details={"domain": item.domain, "enabled": item.enabled}))
+    db.commit()
+    return {"id": item.id, "domain": item.domain, "enabled": item.enabled}
+
+
+@app.delete("/v1/firewall/rules/{rule_id}", tags=["firewall"])
+def delete_firewall_rule(
+    rule_id: str,
+    admin: Admin = Depends(require_roles(Role.OWNER, Role.SUPER_ADMIN, Role.SECURITY_ADMIN)),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    item = db.get(FirewallRule, rule_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Firewall rule not found")
+    domain = item.domain
+    db.delete(item)
+    db.add(AuditEvent(actor_admin_id=admin.id, event_type="firewall.rule_deleted", outcome="success", details={"domain": domain}))
+    db.commit()
+    return {"status": "deleted", "domain": domain}
+
+
+@app.get("/v1/device/firewall/rules", tags=["firewall"])
+def get_device_firewall_rules(
+    device: Device = Depends(current_device),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    rules = db.scalars(select(FirewallRule).where(FirewallRule.enabled.is_(True)).order_by(FirewallRule.domain.asc())).all()
+    latest = max((item.updated_at for item in rules), default=None)
+    return {
+        "version": latest.isoformat() if latest else "",
+        "domains": [item.domain for item in rules],
+    }
 
 
 @app.post("/v1/device/revoke", tags=["devices"])
