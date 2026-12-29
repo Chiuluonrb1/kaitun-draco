@@ -24,7 +24,7 @@
 2. The device client registers a short-lived consent reference only after that OS grant. The user must separately accept each requested session on-device.
 3. An authorized admin may request a session. The server checks device status and current consent before creating a pending request.
 4. Device acceptance activates the session. Device and Owner receive short-lived, single-use signaling tickets; only Owner can receive the viewer ticket.
-5. WebSocket signaling relays SDP/ICE messages only. The current repository does not yet include a connected WebRTC media client, so this control plane does not itself provide a live video stream.
+5. WebSocket signaling relays SDP/ICE messages only. The relay registry is in-memory and therefore requires one server process; horizontal scaling needs a reviewed shared relay such as Redis Pub/Sub. The current repository does not yet include a connected WebRTC media client, so this control plane does not itself provide a live video stream.
 6. Device stop, OS revocation, consent expiry, or disconnect ends the session. Stream media must be end-to-end encrypted and must not be stored by default.
 
 The server cannot independently attest that an OS permission dialog was displayed. Production must add platform-specific attestation/replay protection and test revocation behavior before enabling live media.
