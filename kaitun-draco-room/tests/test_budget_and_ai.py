@@ -331,6 +331,52 @@ class AIResponseParsingTests(unittest.TestCase):
         self.assertEqual((input_tokens, output_tokens), (90, 42))
 
 
+class GPTGeminiDebateTests(unittest.TestCase):
+    def test_gemini_agreement_requires_explicit_marker(self):
+        import room
+        self.assertTrue(room._gemini_agrees("[ĐỒNG Ý] Đã kiểm tra đủ."))
+        self.assertFalse(room._gemini_agrees("Tôi đồng ý một phần."))
+        self.assertFalse(room._gemini_agrees("[CẦN SỬA] Còn thiếu nguồn."))
+
+    def test_group_turn_runs_gpt_review_then_revision_until_agreement(self):
+        import room
+        events = []
+        direct_results = [
+            ("[CẦN SỬA] Cần nêu rõ giới hạn và nguồn.", 0.02),
+            ("Bản đã sửa, nêu rõ giới hạn.", 0.03),
+            ("[ĐỒNG Ý] Bản sửa đã xử lý điểm thiếu.", 0.02),
+        ]
+
+        def direct(provider, system_text, user_text):
+            events.append(("review" if provider == "gemini" else "revision", user_text))
+            return direct_results.pop(0)
+
+        with patch.object(room, "ask_chatgpt", return_value=("Bản nháp ban đầu.", 0.01)) as initial, \
+             patch.object(room, "_ask_direct_text", side_effect=direct), \
+             patch.object(room, "add_message") as add:
+            room.run_group_turn("Hãy giải thích vấn đề.", max_rounds=2)
+
+        initial.assert_called_once_with()
+        self.assertEqual([event[0] for event in events], ["review", "revision", "review"])
+        senders = [call.args[0] for call in add.call_args_list]
+        self.assertEqual(senders[:5], ["GPT", "SYSTEM", "GEMINI", "SYSTEM", "GPT"])
+        self.assertIn("đã thống nhất", add.call_args_list[-1].args[1])
+
+    def test_group_turn_reports_unresolved_disagreement_after_limit(self):
+        import room
+        direct_results = [
+            ("[CẦN SỬA] Vẫn thiếu bằng chứng.", 0.02),
+            ("Bản sửa lần một.", 0.03),
+            ("[CẦN SỬA] Vẫn còn điểm chưa chắc.", 0.02),
+            ("Bản sửa lần hai.", 0.03),
+        ]
+        with patch.object(room, "ask_chatgpt", return_value=("Bản nháp.", 0.01)), \
+             patch.object(room, "_ask_direct_text", side_effect=direct_results), \
+             patch.object(room, "add_message") as add:
+            room.run_group_turn("Câu hỏi kiểm tra.", max_rounds=2)
+        self.assertIn("chưa xác nhận thống nhất", add.call_args_list[-1].args[1])
+
+
 class VietnameseUnicodeAndChatDisplayTests(unittest.TestCase):
     def test_vietnamese_text_survives_sqlite_render_and_txt_export(self):
         import room
