@@ -1289,3 +1289,27 @@ class ChatMessageDeletionTests(unittest.TestCase):
         self.storage.save_message("GPT", "Chào Đại ca")
         self.assertEqual(self.storage.clear_history(), 2)
         self.assertEqual(self.storage.get_history(), [])
+
+
+class VietnameseDialogInputTests(unittest.TestCase):
+    def test_vietnamese_command_uses_native_dialog_and_preserves_accents(self):
+        import room
+        from unittest.mock import patch
+        class FakeInput:
+            text = "/tiengviet"
+        original_box = room.chat_box
+        original_app = room.app
+        room.chat_box = FakeInput()
+        room.app = None
+        fake_result = type("Result", (), {
+            "returncode": 0,
+            "stdout": json.dumps({"code": 0, "text": "Đại ca cần trợ giúp ê ắ ừ"}),
+        })()
+        try:
+            with patch.object(room.subprocess, "run", return_value=fake_result) as run:
+                room._open_vietnamese_dialog()
+                run.assert_called_once()
+            self.assertEqual(room.chat_box.text, "Đại ca cần trợ giúp ê ắ ừ")
+        finally:
+            room.chat_box = original_box
+            room.app = original_app
