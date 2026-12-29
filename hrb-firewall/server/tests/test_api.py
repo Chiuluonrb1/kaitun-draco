@@ -107,3 +107,50 @@ def test_five_failed_logins_trigger_temporary_lockout():
         assert client.post("/v1/auth/login", json=payload).status_code == 429
     finally:
         cleanup(engine, path, old)
+
+
+def test_owner_can_create_non_owner_admin_and_audit_it():
+    client, token, engine, path, old = make_client(role="owner")
+    try:
+        headers = {"Authorization": "Bearer " + token}
+        response = client.post("/v1/admins", headers=headers, json={
+            "email": "security@example.com",
+            "password": "Another-long-passphrase-43",
+            "role": "security_admin",
+        })
+        assert response.status_code == 201
+        assert response.json()["role"] == "security_admin"
+        audit = client.get("/v1/audit", headers=headers)
+        assert audit.status_code == 200
+        assert any(item["event_type"] == "admin.created" for item in audit.json())
+    finally:
+        cleanup(engine, path, old)
+
+
+def test_owner_cannot_create_another_owner_via_api():
+    client, token, engine, path, old = make_client(role="owner")
+    try:
+        headers = {"Authorization": "Bearer " + token}
+        response = client.post("/v1/admins", headers=headers, json={
+            "email": "other-owner@example.com",
+            "password": "Another-long-passphrase-43",
+            "role": "owner",
+        })
+        assert response.status_code == 422
+    finally:
+        cleanup(engine, path, old)
+
+
+def test_viewer_can_read_audit_but_cannot_create_admin():
+    client, token, engine, path, old = make_client(role="viewer")
+    try:
+        headers = {"Authorization": "Bearer " + token}
+        assert client.get("/v1/audit", headers=headers).status_code == 200
+        response = client.post("/v1/admins", headers=headers, json={
+            "email": "new@example.com",
+            "password": "Another-long-passphrase-43",
+            "role": "viewer",
+        })
+        assert response.status_code == 403
+    finally:
+        cleanup(engine, path, old)

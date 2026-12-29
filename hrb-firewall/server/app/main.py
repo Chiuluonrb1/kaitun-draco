@@ -1,20 +1,22 @@
 from datetime import datetime, timedelta, timezone
+from typing import Literal
+
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.auth import current_admin, get_db, require_roles
 from app.config import settings
 from app.database import Admin, AdminSession, AuditEvent, LoginAttempt, init_db
 from app.policy import Role
-from app.security import issue_access_token, verify_access_token, verify_password, verify_totp
+from app.security import hash_password, issue_access_token, verify_access_token, verify_password, verify_totp
 
 app = FastAPI(
     title="HRB Firewall Private API",
-    version="0.3.0",
-    description="Private API with authenticated admin sessions, revocation, lockout, and server-enforced roles.",
+    version="0.4.0",
+    description="Private API with authenticated admin sessions, revocation, lockout, audit events, and server-enforced roles.",
 )
 bearer = HTTPBearer(auto_error=False)
 
@@ -23,6 +25,16 @@ class LoginRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=256)
     totp_code: str | None = Field(default=None, pattern=r"^\d{6}$")
+
+
+class AdminCreateRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=12, max_length=256)
+    role: Literal["super_admin", "security_admin", "viewer"]
+
+
+class AdminStatusRequest(BaseModel):
+    active: bool
 
 
 @app.on_event("startup")
@@ -101,6 +113,64 @@ def list_admins(
     return [
         {"id": str(item.id), "email": item.email, "role": item.role, "active": str(item.active).lower()}
         for item in db.scalars(select(Admin).order_by(Admin.id)).all()
+    ]
+
+
+@app.post("/v1/admins", status_code=201, tags=["admins"])
+def create_admin(
+    request: AdminCreateRequest,
+    owner: Admin = Depends(require_roles(Role.OWNER)),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    email = request.email.lower()
+    if db.scalar(select(Admin.id).where(Admin.email == email)) is not None:
+        raise HTTPException(status_code=409, detail="Admin email already exists")
+    item = Admin(email=email, password_hash=hash_password(request.password), role=request.role, active=True)
+    db.add(item)
+    db.flush()
+    db.add(AuditEvent(actor_admin_id=owner.id, event_type="admin.created", outcome="success", details={"target_admin_id": item.id, "role": item.role}))
+    db.commit()
+    return {"id": str(item.id), "email": item.email, "role": item.role, "active": "true"}
+
+
+@app.patch("/v1/admins/{admin_id}", tags=["admins"])
+def set_admin_status(
+    admin_id: int,
+    request: AdminStatusRequest,
+    owner: Admin = Depends(require_roles(Role.OWNER)),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    target = db.get(Admin, admin_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Admin not found")
+    if target.id == owner.id and not request.active:
+        raise HTTPException(status_code=400, detail="Owner cannot deactivate their own account")
+    if target.role == Role.OWNER and not request.active:
+        active_owners = db.scalar(select(func.count()).select_from(Admin).where(Admin.role == Role.OWNER, Admin.active.is_(True))) or 0
+        if active_owners <= 1:
+            raise HTTPException(status_code=409, detail="Cannot deactivate the last active Owner")
+    target.active = request.active
+    if not request.active:
+        sessions = db.scalars(select(AdminSession).where(AdminSession.admin_id == target.id, AdminSession.revoked_at.is_(None))).all()
+        for session in sessions:
+            session.revoked_at = datetime.now(timezone.utc)
+    db.add(AuditEvent(actor_admin_id=owner.id, event_type="admin.status_changed", outcome="success", details={"target_admin_id": target.id, "active": target.active}))
+    db.commit()
+    return {"id": str(target.id), "active": str(target.active).lower()}
+
+
+@app.get("/v1/audit", tags=["audit"])
+def list_audit_events(
+    limit: int = 50,
+    admin: Admin = Depends(require_roles(Role.OWNER, Role.SUPER_ADMIN, Role.SECURITY_ADMIN, Role.VIEWER)),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    bounded_limit = max(1, min(limit, 200))
+    events = db.scalars(select(AuditEvent).order_by(AuditEvent.created_at.desc()).limit(bounded_limit)).all()
+    return [
+        {"id": event.id, "actor_admin_id": event.actor_admin_id, "event_type": event.event_type,
+         "outcome": event.outcome, "details": event.details, "created_at": event.created_at.isoformat()}
+        for event in events
     ]
 
 
