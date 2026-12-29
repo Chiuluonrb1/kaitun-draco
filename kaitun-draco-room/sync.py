@@ -204,7 +204,7 @@ def status():
         print("%-18s %s" % (mark, name))
     print("State:", "co" if state else "chua co")
 
-def pull():
+def pull(force_conflicts: bool = False):
     state = load_state()
     remote = {}
     print("Dang doc %d file tren GitHub..." % len(ALLOW))
@@ -222,13 +222,21 @@ def pull():
             writes.append((name, raw, remote_sha))
             continue
         if old and local_hash != old.get("local_sha256") and remote_sha != old.get("remote_sha"):
-            conflicts.append(name)
+            if force_conflicts:
+                print("BACKUP VA THAY BAN GITHUB:", name)
+                writes.append((name, raw, remote_sha))
+            else:
+                conflicts.append(name)
             continue
         if old and local_hash != old.get("local_sha256") and remote_sha == old.get("remote_sha"):
             print("GIU FILE LOCAL DA SUA, khong ghi de:", name)
             continue
         if not old and local_raw is not None:
-            conflicts.append(name)
+            if force_conflicts:
+                print("BACKUP VA THAY BAN GITHUB:", name)
+                writes.append((name, raw, remote_sha))
+            else:
+                conflicts.append(name)
             continue
         writes.append((name, raw, remote_sha))
     if conflicts:
@@ -299,12 +307,17 @@ def push():
 def main():
     parser = argparse.ArgumentParser(description="Dong bo AI Room voi GitHub.")
     parser.add_argument("action", choices=("status", "pull", "push"))
+    parser.add_argument(
+        "--replace-conflicts",
+        action="store_true",
+        help="Backup local conflict files, then replace them with the GitHub branch version.",
+    )
     args = parser.parse_args()
     try:
         if args.action == "status":
             status()
         elif args.action == "pull":
-            pull()
+            pull(force_conflicts=args.replace_conflicts)
         else:
             push()
     except Exception as exc:
