@@ -1417,6 +1417,87 @@ def _open_vietnamese_dialog() -> None:
     )
 
 
+def _export_termux_source_zip() -> None:
+    """Export Termux source files while excluding credentials and runtime data."""
+    home = Path.home().resolve()
+    allowed = {
+        ".py", ".pyw", ".sh", ".bash", ".zsh", ".lua", ".luau",
+        ".js", ".jsx", ".ts", ".tsx", ".mjs", ".c", ".h", ".cpp",
+        ".hpp", ".java", ".kt", ".kts", ".swift", ".rs", ".go",
+        ".rb", ".php", ".pl", ".sql", ".xml", ".gradle", ".toml",
+        ".yaml", ".yml", ".md", ".txt", ".html", ".css", ".json",
+    }
+    excluded_dirs = {
+        ".git", ".venv", "venv", "node_modules", "__pycache__",
+        ".pytest_cache", ".mypy_cache", ".gradle", ".npm", ".cache",
+        ".local", "site-packages", "dist-packages", "data", "logs",
+        "backups", ".sync-backups", "exports", "incoming",
+    }
+    secret_words = (
+        ".env", "secret", "token", "credential", "password",
+        "keystore", "private_key", "id_rsa", "id_ed25519",
+        "github_token", "service_account",
+    )
+    excluded_suffixes = {
+        ".db", ".sqlite", ".sqlite3", ".pem", ".p12", ".pfx",
+        ".jks", ".keystore", ".key", ".log", ".zip", ".7z", ".rar",
+    }
+
+    downloads = home / "storage" / "downloads"
+    if not downloads.is_dir():
+        downloads = home / "Downloads"
+    downloads.mkdir(parents=True, exist_ok=True)
+    target = downloads / ("Termux-Code-" + datetime.now().strftime("%Y%m%d-%H%M%S") + ".zip")
+    count = 0
+    total_bytes = 0
+    skipped_large = 0
+
+    try:
+        with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+            for folder, dirs, files in os.walk(home):
+                current = Path(folder)
+                dirs[:] = sorted(
+                    name for name in dirs
+                    if name not in excluded_dirs and not name.startswith(".sync-")
+                )
+                for filename in sorted(files):
+                    source = current / filename
+                    lower_name = filename.lower()
+                    suffix = source.suffix.lower()
+                    if suffix not in allowed or suffix in excluded_suffixes:
+                        continue
+                    if any(word in lower_name for word in secret_words):
+                        continue
+                    try:
+                        if source.is_symlink() or not source.is_file():
+                            continue
+                        size = source.stat().st_size
+                        if size > 20 * 1024 * 1024 or total_bytes + size > 200 * 1024 * 1024:
+                            skipped_large += 1
+                            continue
+                        archive.write(source, arcname=source.relative_to(home).as_posix())
+                        count += 1
+                        total_bytes += size
+                    except (OSError, ValueError):
+                        continue
+        if count == 0:
+            target.unlink(missing_ok=True)
+            add_message("SYSTEM", "Không tìm thấy tệp mã nguồn phù hợp trong Termux.")
+            return
+        add_message(
+            "FILE_OUT",
+            f"{target.name}\\nĐã xuất {count} tệp mã nguồn ({total_bytes // 1024} KB). "
+            f"Đã loại trừ khóa bí mật, dữ liệu chat, log và thư mục phụ thuộc. "
+            f"Bỏ qua {skipped_large} tệp quá lớn.\\nVị trí: {target}"
+        )
+    except (OSError, zipfile.BadZipFile, RuntimeError) as exc:
+        try:
+            target.unlink(missing_ok=True)
+        except OSError:
+            pass
+        add_message("SYSTEM", "Không xuất được ZIP mã nguồn: " + str(exc)[:240])
+
+
 def handle_command(command: str) -> bool:
     value = command.strip().lower()
     if value in ("/exit", "/quit"):
@@ -1442,10 +1523,13 @@ def handle_command(command: str) -> bool:
     if value == "/tiengviet":
         _open_vietnamese_dialog()
         return True
+    if value == "/filezip":
+        _export_termux_source_zip()
+        return True
     if value == "/help":
         add_message(
             "SYSTEM",
-            "Lệnh: /help, /menu, /chat, /file, /lichsu, /input, /tiengviet, /xoagpt, /xoagmn, /xoaall, /budget, /status, /offline, /github, /keys, /count, /history, /setup, /save, /exit. "
+            "Lệnh: /help, /menu, /chat, /file, /filezip, /lichsu, /input, /tiengviet, /xoagpt, /xoagmn, /xoaall, /budget, /status, /offline, /github, /keys, /count, /history, /setup, /save, /exit. "
             "Có API key thì dùng ChatGPT/Gemini online; khi thiếu key hoặc mất mạng, tự chuyển sang AI cục bộ "
             "nếu llama-server đang chạy. GitHub chỉ thao tác trên nhánh bridge/kaitun-draco-room."
         )
