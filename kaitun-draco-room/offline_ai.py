@@ -23,6 +23,24 @@ DEFAULT_URL = "http://127.0.0.1:8080/v1/chat/completions"
 DEFAULT_MODEL = "kaitun-local-qwen3"
 DEFAULT_MODEL_PATH = Path.home() / "models" / "Qwen3-0.6B-Q4_K_M.gguf"
 DEFAULT_SERVER_BIN = Path.home() / "llama.cpp" / "build" / "bin" / "llama-server"
+
+
+def _default_server_binary() -> Path:
+    """Prefer Termux's packaged Android build over locally compiled binaries.
+
+    Termux's package builds disable GGML_NATIVE and ship matching CPU backend
+    libraries. This avoids device-specific native-build crashes seen on some
+    Android/Termux combinations. An explicit override remains authoritative.
+    """
+    override = os.environ.get("KDR_LLAMA_SERVER_BIN", "").strip()
+    if override:
+        return Path(override).expanduser()
+    prefix = os.environ.get("PREFIX", "").strip()
+    if prefix:
+        packaged = Path(prefix) / "bin" / "llama-server"
+        if packaged.is_file() and os.access(packaged, os.X_OK):
+            return packaged
+    return DEFAULT_SERVER_BIN
 MAX_CONTEXT_BYTES = 10_000
 _SERVER_LOCK = threading.Lock()
 MAX_OUTPUT_TOKENS = 384
@@ -65,9 +83,7 @@ def _configuration() -> tuple[str, str, int]:
 def status_summary() -> str:
     try:
         endpoint, model, timeout = _configuration()
-        server_bin = Path(
-            os.environ.get("KDR_LLAMA_SERVER_BIN", str(DEFAULT_SERVER_BIN))
-        ).expanduser()
+        server_bin = _default_server_binary()
         model_path = Path(
             os.environ.get("KDR_LOCAL_MODEL_PATH", str(DEFAULT_MODEL_PATH))
         ).expanduser()
@@ -114,9 +130,7 @@ def _ensure_local_server(endpoint: str, model: str, timeout: int) -> None:
     parsed = urllib.parse.urlsplit(endpoint)
     host = parsed.hostname or "127.0.0.1"
     port = parsed.port or 80
-    server_bin = Path(
-        os.environ.get("KDR_LLAMA_SERVER_BIN", str(DEFAULT_SERVER_BIN))
-    ).expanduser()
+    server_bin = _default_server_binary()
     model_path = Path(
         os.environ.get("KDR_LOCAL_MODEL_PATH", str(DEFAULT_MODEL_PATH))
     ).expanduser()
