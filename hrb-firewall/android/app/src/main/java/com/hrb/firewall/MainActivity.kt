@@ -84,7 +84,7 @@ class MainActivity : Activity() {
             hint = hintText
             setText(initial)
             textSize = 14f
-            singleLine = true
+            setSingleLine(true)
         }
 
     private fun enrollDevice() {
@@ -99,7 +99,7 @@ class MainActivity : Activity() {
         executor.execute {
             val result = runCatching {
                 val api = HRBApiClient(url)
-                val credential = api.enroll(invite, name, BuildConfig.VERSION_NAME)
+                val credential = api.enroll(invite, name, APP_VERSION)
                 tokenStore.save(credential)
                 api.heartbeat(credential)
             }
@@ -163,5 +163,6 @@ class MainActivity : Activity() {
     companion object {
         private const val REQUEST_CAPTURE = 7302
         private const val REQUEST_NOTIFICATIONS = 7303
+        private const val APP_VERSION = "0.1.0"
     }
 }
