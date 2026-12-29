@@ -68,6 +68,45 @@ class EnrollmentToken(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
+class ScreenConsent(Base):
+    __tablename__ = "screen_consents"
+    __table_args__ = (UniqueConstraint("device_id", "platform_session_ref", name="uq_screen_consent_device_ref"),)
+
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True)
+    device_id: Mapped[str] = mapped_column(ForeignKey("devices.id"), index=True)
+    platform_session_ref: Mapped[str] = mapped_column(String(128))
+    consented_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ScreenSession(Base):
+    __tablename__ = "screen_sessions"
+
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True)
+    device_id: Mapped[str] = mapped_column(ForeignKey("devices.id"), index=True)
+    admin_id: Mapped[int] = mapped_column(ForeignKey("admins.id"))
+    consent_id: Mapped[str] = mapped_column(ForeignKey("screen_consents.id"))
+    state: Mapped[str] = mapped_column(String(16), default="requested")
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class ScreenTicket(Base):
+    __tablename__ = "screen_tickets"
+
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("screen_sessions.id"), index=True)
+    audience: Mapped[str] = mapped_column(String(16))
+    admin_id: Mapped[int | None] = mapped_column(ForeignKey("admins.id"), nullable=True)
+    device_id: Mapped[str | None] = mapped_column(ForeignKey("devices.id"), nullable=True)
+    token_digest: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
 class ScanResult(Base):
     __tablename__ = "scan_results"
 
