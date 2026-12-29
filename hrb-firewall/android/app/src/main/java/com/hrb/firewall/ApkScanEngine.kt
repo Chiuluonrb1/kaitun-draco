@@ -37,6 +37,17 @@ class ApkScanEngine(private val context: Context) {
 
     private fun inspect(info: PackageInfo): ScanFinding {
         val appInfo = info.applicationInfo
+        if (appInfo == null) {
+            return ScanFinding(
+                packageName = info.packageName,
+                appLabel = info.packageName,
+                apkSha256 = null,
+                signerSha256 = null,
+                risk = "unknown",
+                reasons = listOf("Package metadata does not include application details"),
+                scanStatus = "partial"
+            )
+        }
         val label = runCatching { context.packageManager.getApplicationLabel(appInfo).toString() }
             .getOrDefault(info.packageName)
         val reasons = mutableListOf<String>()
