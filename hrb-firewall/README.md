@@ -17,7 +17,7 @@
 - FastAPI health, admin login/logout, server-enforced RBAC, TOTP MFA setup/confirm/disable, session revocation, admin lifecycle, and audit event listing.
 - One-time device enrollment, device credentials, heartbeat, revocation, authenticated Deep Scan result ingestion, and scan history.
 - PostgreSQL schema, SQLAlchemy models, Docker Compose with localhost-only API port and private database/cache network.
-- Screen-session creation intentionally remains disabled until OS-consent proof, device attestation, encrypted WebRTC signaling, and audit enforcement are complete.
+- Screen-session control plane is implemented: device OS-consent registration, admin requests, device-side accept/revoke, short-lived one-use signaling tickets, and owner-only viewer authorization. WebSocket signaling relays SDP/ICE messages only; actual WebRTC media clients are not connected yet.
 
 ### Android
 - Kotlin app source and CI build.
@@ -40,7 +40,7 @@
 - Android DNS-only filtering does not cover DoH/DoT, all IPv6 paths, or apps using hard-coded resolvers. It does not decrypt HTTPS or inspect all network traffic.
 - Android static heuristics are not a definitive malware verdict. Signed threat definitions, reputation lookup, behavior monitoring, and quarantine are not yet integrated.
 - iOS cannot generally scan other apps' private files. Network Extension requires Apple's entitlement.
-- Live remote screen viewing/WebRTC is not implemented. OS capture consent is present only as a local foundation; the dashboard cannot view a stream yet.
+- Live remote screen viewing is not end-to-end implemented. The server has consent-gated session state and WebSocket signaling, but Android/iOS do not yet publish WebRTC video and the dashboard has no media viewer.
 
 ## Local development
 
