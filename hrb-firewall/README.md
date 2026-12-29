@@ -1,53 +1,84 @@
 # HRB Firewall — development project
 
-**Current stage:** authenticated backend foundation. Not yet a production firewall, antivirus, or installable mobile app.
+**Current stage:** backend authentication/device management, Android Deep Scan + DNS-only filter, iOS enrollment/file-hash foundation, and React dashboard. This is not yet a production antivirus, full network firewall, or live remote-screen product.
 
 ## Fixed product decisions
 - Deep Scan; Multi Admin; Android + iOS + HRB Private Server.
 - Roles: Owner, Super Admin, Security Admin, Viewer, Device User.
-- Admin login uses scrypt password hashes, short-lived signed access tokens, server-side session records, logout revocation, and temporary lockout after repeated failed attempts.
-- Owner bootstrap is a local CLI operation only; there is no public first-admin registration endpoint. Owner can create Super Admin, Security Admin, and Viewer accounts; account deactivation revokes active sessions. TOTP MFA can be enabled per admin; secrets are encrypted at rest. Owner can create Super Admin, Security Admin, and Viewer accounts; account deactivation revokes active sessions.
-- Screen sharing is opt-in and must be started by the device user through Android MediaProjection or iOS ReplayKit. Admin role alone never grants capture permission.
-- Android VPNService and iOS Network Extension are platform-specific; iOS entitlements require Apple's approval.
-- iOS apps cannot generally scan other apps' private files. No universal device-wide scan claim.
+- Admin passwords use scrypt; access tokens are short-lived and backed by revocable sessions. Failed login attempts are temporarily locked out.
+- Optional TOTP MFA is encrypted at rest with a separate deployment key. Owner can reset another admin's MFA; that revokes the target's sessions.
+- Owner bootstrap is local CLI only. Owner creates Super Admin, Security Admin, and Viewer accounts; there is no public first-admin registration.
+- Device enrollment uses short-lived one-time invitations. Device credentials are returned once and only SHA-256 digests are stored server-side.
+- Screen sharing requires explicit user initiation and Android MediaProjection / iOS ReplayKit OS consent. Admin role alone never grants capture permission.
 
-## Backend capabilities implemented
-- FastAPI health endpoint.
-- One-time, expiring device-enrollment invitations; device credentials are returned once and only SHA-256 digests are stored. Devices can heartbeat, upload Deep Scan summaries, and be revoked by admins.
-- Admin login, current-admin identity, logout/session revocation.
-- Owner and Super Admin admin-list access; only Owner can create or deactivate admin accounts. Viewer is read-only.
-- Admin audit-event listing with bounded pagination.
-- Security Admin and above may request future screen sessions, but session creation remains disabled pending device consent/attestation and encrypted signaling.
-- PostgreSQL schema baseline and SQLAlchemy models for admins, sessions, devices, enrollment invitations, audit events, and scan results.
-- Automated tests and GitHub Actions.
+## Implemented
+
+### Private server
+- FastAPI health, admin login/logout, server-enforced RBAC, TOTP MFA setup/confirm/disable, session revocation, admin lifecycle, and audit event listing.
+- One-time device enrollment, device credentials, heartbeat, revocation, authenticated Deep Scan result ingestion, and scan history.
+- PostgreSQL schema, SQLAlchemy models, Docker Compose with localhost-only API port and private database/cache network.
+- Screen-session creation intentionally remains disabled until OS-consent proof, device attestation, encrypted WebRTC signaling, and audit enforcement are complete.
+
+### Android
+- Kotlin app source and CI build.
+- Installed-app/APK inventory, SHA-256 for readable APKs, signing-certificate digest, and static permission heuristics. Results may be partial where Android blocks APK access.
+- HTTPS device enrollment; credential encrypted with Android Keystore; heartbeat and Deep Scan result upload.
+- A limited DNS-only VpnService: user enters domains to block; only DNS requests to the synthetic resolver traverse the TUN interface. Other IP traffic is not routed through HRB.
+- MediaProjection consent/foreground-service test path. It discards frames locally; no video is sent or stored.
+
+### iOS
+- SwiftUI app source and XcodeGen project specification.
+- HTTPS device enrollment with credential stored in Keychain.
+- User-selected file hashing with CryptoKit; upload of hashes is opt-in.
+- ReplayKit broadcast picker and extension entry point. The extension currently discards frames; no remote video is sent or stored.
+
+### Dashboard
+- React + TypeScript admin console: login, MFA controls, device list/revocation, one-time enrollment tokens, admin creation/MFA reset, scan history, and audit view.
+- Bearer token is kept in page memory, not localStorage.
+
+## Platform limits that remain
+- Android DNS-only filtering does not cover DoH/DoT, all IPv6 paths, or apps using hard-coded resolvers. It does not decrypt HTTPS or inspect all network traffic.
+- Android static heuristics are not a definitive malware verdict. Signed threat definitions, reputation lookup, behavior monitoring, and quarantine are not yet integrated.
+- iOS cannot generally scan other apps' private files. Network Extension requires Apple's entitlement.
+- Live remote screen viewing/WebRTC is not implemented. OS capture consent is present only as a local foundation; the dashboard cannot view a stream yet.
 
 ## Local development
-Python 3.11+:
+
+Backend (Python 3.11+):
 ```sh
 cd hrb-firewall/server
 python -m venv .venv
 . .venv/bin/activate
 pip install -r requirements.txt
+cp .env.example .env
 pytest -q
 uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
-Copy `.env.example` to `.env` inside `hrb-firewall/server`. Set independent random `HRB_JWT_SECRET` and `HRB_ENCRYPTION_KEY` values, each at least 32 bytes. For Docker Compose, copy the repository-root `.env.example` to `.env` and set a long random `POSTGRES_PASSWORD`.
+Set independent random `HRB_JWT_SECRET` and `HRB_ENCRYPTION_KEY` values, each at least 32 bytes. Never commit real secrets.
 
 Create the first Owner from a trusted local shell:
 ```sh
 HRB_ALLOW_OWNER_BOOTSTRAP=1 python -m app.bootstrap_owner
 ```
-The operation refuses to run unless explicitly enabled and refuses if any admin already exists. Disable the flag after bootstrap. Never expose this command through a web route.
+Disable the flag after bootstrap. Never expose bootstrap through a web route.
 
-Docker Compose binds the API to localhost and does not publish PostgreSQL or Redis ports.
+Android: open `hrb-firewall/android` in Android Studio with JDK 17 and SDK Platform 35.
 
-## Planned milestones
-1. Complete persistent identity, MFA enrollment/recovery, stronger audit integrity, and production rate limiting.
-2. Device enrollment with one-time hashed credentials and device attestation.
-3. Android Deep Scan engine and VPNService integration.
-4. Android MediaProjection consent flow and encrypted WebRTC signaling.
-5. Dashboard with RBAC and audit review.
-6. iOS ReplayKit and eligible Network Extension integration.
-7. Threat intelligence updates, signed scan definitions, and security testing.
+iOS: on macOS, install XcodeGen, then run `xcodegen generate` inside `hrb-firewall/ios`.
 
-No screen recording is stored by this service. A future live stream must be end-to-end encrypted, visible to the device user, revocable, time-limited, and audited.
+Dashboard:
+```sh
+cd hrb-firewall/dashboard
+npm install
+npm run dev
+```
+Configure `HRB_CORS_ORIGINS` on the server to the exact dashboard origin. Production origins must use HTTPS.
+
+## Remaining milestones
+1. Security hardening: MFA recovery, audit integrity, rate limiting, deployment secrets, backups, penetration testing.
+2. Android signed threat-definition feed, improved APK scanning, and broader network-filter coverage.
+3. User-consented encrypted WebRTC live screen sessions and dashboard viewer.
+4. iOS physical-device validation and eligible Network Extension integration.
+5. Production deployment, monitoring, incident response, and app signing.
+
+No screen recording is stored by the current service. Future live streams must be end-to-end encrypted, visible to the device user, revocable, time-limited, and audited.

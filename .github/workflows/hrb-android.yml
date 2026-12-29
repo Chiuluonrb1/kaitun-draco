@@ -29,4 +29,4 @@ jobs:
         with:
           gradle-version: "8.9"
       - name: Build debug APK
-        run: gradle -p hrb-firewall/android assembleDebug
+        run: gradle -p hrb-firewall/android testDebugUnitTest assembleDebug

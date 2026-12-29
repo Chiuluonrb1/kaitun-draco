@@ -11,10 +11,16 @@ Target: Kotlin, Android 11+ (minSdk 30), compile SDK 35.
 - The MediaProjection test service discards frames locally. **It does not send or save screen images and is not yet a remote live-view feature.**
 
 ## Not yet implemented
-- VPNService packet processing/forwarding and firewall rules. The app deliberately does not establish a dummy VPN that would break internet connectivity.
+- Full-device packet firewall/forwarding. A limited DNS-only VPN filter is implemented: the user supplies domains to block; only DNS requests to the synthetic resolver enter the TUN interface, and other IP traffic is not routed through HRB.
 - Signed malware definition updates, cloud reputation, behavioral monitoring, quarantine, or a claim of complete malware detection.
 - Remote screen/WebRTC streaming and VPNService packet processing/forwarding.
 - App signing, release APK, and physical-device QA.
+
+## DNS filter limits
+- The DNS blocklist is manually entered on the device; no signed threat-intelligence feed is connected yet.
+- DNS-over-HTTPS, DNS-over-TLS, hard-coded resolver apps, and some IPv6 DNS paths may bypass this limited filter.
+- It does not decrypt HTTPS, inspect packet payloads, or claim to filter all network traffic.
+- Upstream DNS is sent to 1.1.1.1 over UDP; do not treat this as a privacy-preserving encrypted DNS tunnel.
 
 ## Important Android limits
 - QUERY_ALL_PACKAGES is restricted by Google Play policy and must be justified for distribution.

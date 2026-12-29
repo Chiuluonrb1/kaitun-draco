@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
+import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.Manifest
@@ -21,6 +22,8 @@ class MainActivity : Activity() {
     private lateinit var serverUrl: EditText
     private lateinit var inviteCode: EditText
     private lateinit var deviceName: EditText
+    private lateinit var blockedDomains: EditText
+    private var pendingBlockedDomains: ArrayList<String> = arrayListOf()
     private val executor = Executors.newSingleThreadExecutor()
     private val tokenStore by lazy { SecureTokenStore(this) }
 
@@ -44,6 +47,7 @@ class MainActivity : Activity() {
         serverUrl = field("HRB Server URL (HTTPS)", "https://")
         deviceName = field("Tên thiết bị", Build.MODEL ?: "Android device")
         inviteCode = field("Mã đăng ký một lần", "")
+        blockedDomains = field("Tên miền cần chặn, cách nhau bằng dấu phẩy", "")
         val enroll = Button(this).apply {
             text = "Đăng ký thiết bị với HRB Server"
             setOnClickListener { enrollDevice() }
@@ -51,6 +55,17 @@ class MainActivity : Activity() {
         val scan = Button(this).apply {
             text = "Deep Scan ứng dụng đã cài và gửi kết quả"
             setOnClickListener { runDeepScan() }
+        }
+        val startDns = Button(this).apply {
+            text = "Bật DNS Firewall"
+            setOnClickListener { requestDnsVpn() }
+        }
+        val stopDns = Button(this).apply {
+            text = "Tắt DNS Firewall"
+            setOnClickListener {
+                startService(Intent(this@MainActivity, DnsVpnService::class.java).setAction(DnsVpnService.ACTION_STOP))
+                status.text = "Đã gửi yêu cầu tắt DNS Firewall."
+            }
         }
         val share = Button(this).apply {
             text = "Xin quyền chia sẻ màn hình"
@@ -66,7 +81,7 @@ class MainActivity : Activity() {
                 status.text = "Đã gửi yêu cầu dừng chia sẻ."
             }
         }
-        listOf(title, status, serverUrl, deviceName, inviteCode, enroll, scan, share, stop).forEach { view ->
+        listOf(title, status, serverUrl, deviceName, inviteCode, enroll, scan, blockedDomains, startDns, stopDns, share, stop).forEach { view ->
             layout.addView(view, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = 14
             })
@@ -86,6 +101,30 @@ class MainActivity : Activity() {
             textSize = 14f
             setSingleLine(true)
         }
+
+
+    private fun requestDnsVpn() {
+        pendingBlockedDomains = ArrayList(
+            blockedDomains.text.toString().split(",")
+                .map { it.trim().trimEnd('.').lowercase() }
+                .filter { it.isNotBlank() }
+        )
+        val permissionIntent = VpnService.prepare(this)
+        if (permissionIntent != null) {
+            startActivityForResult(permissionIntent, REQUEST_VPN)
+        } else {
+            launchDnsVpn()
+        }
+    }
+
+    private fun launchDnsVpn() {
+        val intent = Intent(this, DnsVpnService::class.java).apply {
+            action = DnsVpnService.ACTION_START
+            putStringArrayListExtra(DnsVpnService.EXTRA_BLOCKED_DOMAINS, pendingBlockedDomains)
+        }
+        startForegroundService(intent)
+        status.text = "Đang bật DNS Firewall. Chỉ DNS qua bộ lọc; lưu lượng IP khác không bị chuyển vào VPN."
+    }
 
     private fun enrollDevice() {
         val url = serverUrl.text.toString().trim()
@@ -141,6 +180,11 @@ class MainActivity : Activity() {
     @Deprecated("Uses Activity result API for compatibility with a no-dependency Android foundation")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_VPN) {
+            if (resultCode == RESULT_OK) launchDnsVpn()
+            else status.text = "Bạn chưa cấp quyền VPN. DNS Firewall chưa được bật."
+            return
+        }
         if (requestCode == REQUEST_CAPTURE) {
             if (resultCode == RESULT_OK && data != null) {
                 val service = Intent(this, ScreenCaptureService::class.java).apply {
@@ -163,6 +207,7 @@ class MainActivity : Activity() {
     companion object {
         private const val REQUEST_CAPTURE = 7302
         private const val REQUEST_NOTIFICATIONS = 7303
+        private const val REQUEST_VPN = 7305
         private const val APP_VERSION = "0.1.0"
     }
 }

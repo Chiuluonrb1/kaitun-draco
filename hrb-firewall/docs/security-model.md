@@ -14,6 +14,11 @@
 - Owner may reset another admin's MFA; this revokes that admin's active sessions and writes an audit event.
 - Production must use independent high-entropy JWT and encryption keys stored outside the repository. Key rotation requires an explicit migration plan.
 
+## Android DNS filtering
+- The current VPNService routes only DNS queries to a synthetic resolver through TUN; ordinary IP traffic is not captured or forwarded by HRB.
+- User-entered domain rules are checked locally. Allowed DNS queries are forwarded to the configured upstream resolver.
+- DNS-over-HTTPS/TLS, some IPv6 paths, and hard-coded resolver apps may bypass this limited feature. It is not a complete network firewall and does not inspect HTTPS payloads.
+
 ## Screen sharing
 1. An authorized admin may request a session.
 2. The enrolled device must show a clear local prompt and obtain the platform OS capture grant.
