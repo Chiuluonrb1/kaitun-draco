@@ -1091,14 +1091,14 @@ class ShellCommandInstallTests(unittest.TestCase):
             home = Path(temp)
             stale = "/data/data/com.termux/files/home/kaitun-draco-room/room.py"
             old_block = (
-                "# >>> KAITUN DRACO AI ROOM COMMANDS >>>\\n"
-                f'/menu() {{ python "{stale}" --menu; }}\\n'
-                f'/chat() {{ python "{stale}" --chat; }}\\n'
-                f'/lichsu() {{ python "{stale}" --history; }}\\n'
-                "# <<< KAITUN DRACO AI ROOM COMMANDS <<<\\n"
+                "# >>> KAITUN DRACO AI ROOM COMMANDS >>>\n"
+                f'/menu() {{ python "{stale}" --menu; }}\n'
+                f'/chat() {{ python "{stale}" --chat; }}\n'
+                f'/lichsu() {{ python "{stale}" --history; }}\n'
+                "# <<< KAITUN DRACO AI ROOM COMMANDS <<<\n"
             )
             for filename in (".bashrc", ".bash_profile"):
-                (home / filename).write_text(old_block + "echo startup\\n", encoding="utf-8")
+                (home / filename).write_text(old_block + "echo startup\n", encoding="utf-8")
 
             with patch.object(room.Path, "home", return_value=home):
                 room.install_shell_commands()
