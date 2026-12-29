@@ -827,38 +827,56 @@ def _review_one_answer(reviewer: str, author: str, prompt: str, answer: str) -> 
     return text
 
 
-def _review_and_revise(reviewer: str, author: str, prompt: str, answer: str) -> str:
-    review = _review_one_answer(reviewer, author, prompt, answer)
-    if review.strip().upper().startswith("[ĐỒNG Ý]"):
-        return answer
-    add_message(reviewer, f"Phản biện câu trả lời của {author}:\n{review}")
-    revised_raw, _ = _ask_direct_text(
-        "openai" if author == "GPT" else "gemini",
-        SYSTEM_PROMPT,
-        f"YÊU CẦU:\n{prompt}\n\nBẢN CỦA BẠN:\n{answer}\n\nPHẢN BIỆN:\n{review}\n\n"
-        "Tự kiểm chứng phản biện, sửa điểm sai có căn cứ và trả bản hoàn chỉnh. "
-        "Nếu xuất tệp, dùng <<FILE: ten.ext>> ... <<END FILE>>.",
-    )
-    revised_visible = _save_generated_files(revised_raw, author)
-    add_message(author, revised_visible or "(Đã cập nhật tệp ở mục bên dưới.)")
-    final_review = _review_one_answer(reviewer, author, prompt, revised_raw)
-    if not final_review.strip().upper().startswith("[ĐỒNG Ý]"):
-        add_message(reviewer, f"Vẫn còn điểm chưa thống nhất về câu trả lời của {author}:\n{final_review}")
-    return revised_raw
+def _review_and_revise(
+    reviewer: str, author: str, prompt: str, answer: str, max_rounds: int = 3
+) -> str:
+    """Review and revise repeatedly, stopping only on explicit agreement or a safe cap."""
+    current_answer = answer
+    last_review = ""
+    for round_number in range(1, max_rounds + 1):
+        review = _review_one_answer(reviewer, author, prompt, current_answer)
+        if _gemini_agrees(review):
+            return current_answer
+        last_review = review
+        add_message(
+            reviewer,
+            f"Phản biện câu trả lời của {author} (vòng {round_number}/{max_rounds}):\n{review}",
+        )
+        revised_raw, _ = _ask_direct_text(
+            "openai" if author == "GPT" else "gemini",
+            SYSTEM_PROMPT,
+            f"YÊU CẦU:\n{prompt}\n\nBẢN CỦA BẠN:\n{current_answer}\n\n"
+            f"PHẢN BIỆN VÒNG {round_number}:\n{review}\n\n"
+            "Tự kiểm chứng từng ý phản biện, chỉ sửa điểm sai có căn cứ, "
+            "giữ lại phần đúng và trả bản hoàn chỉnh. "
+            "Nếu xuất tệp, dùng <<FILE: ten.ext>> ... <<END FILE>>.",
+        )
+        revised_visible = _save_generated_files(revised_raw, author)
+        add_message(author, revised_visible or "(Đã cập nhật tệp ở mục bên dưới.)")
+        current_answer = revised_raw
+
+    final_review = _review_one_answer(reviewer, author, prompt, current_answer)
+    if not _gemini_agrees(final_review):
+        add_message(
+            reviewer,
+            f"Vẫn còn điểm chưa thống nhất về câu trả lời của {author} "
+            f"sau {max_rounds} vòng sửa:\n{final_review or last_review}",
+        )
+    return current_answer
 
 
-def run_group_turn(prompt: str, max_rounds: int = 1) -> None:
-    """Both AIs answer independently, then cross-check and challenge only errors."""
-    if max_rounds != 1:
-        raise ValueError("Quy trình kiểm tra chéo hiện giới hạn một vòng sửa.")
+def run_group_turn(prompt: str, max_rounds: int = 3) -> None:
+    """Both AIs answer independently, then cross-check until agreement or the safe cap."""
+    if not isinstance(max_rounds, int) or not 1 <= max_rounds <= 3:
+        raise ValueError("Số vòng phản biện phải từ 1 đến 3 để giới hạn chi phí API.")
     gpt_raw, _ = ask_chatgpt()
     gemini_raw, _ = ask_gemini()
     gpt_answer = _save_generated_files(gpt_raw, "GPT")
     gemini_answer = _save_generated_files(gemini_raw, "GEMINI")
     add_message("GPT", gpt_answer or "(ChatGPT đã xuất tệp ở mục bên dưới.)")
     add_message("GEMINI", gemini_answer or "(Gemini đã xuất tệp ở mục bên dưới.)")
-    _review_and_revise("GEMINI", "GPT", prompt, gpt_raw)
-    _review_and_revise("GPT", "GEMINI", prompt, gemini_raw)
+    _review_and_revise("GEMINI", "GPT", prompt, gpt_raw, max_rounds)
+    _review_and_revise("GPT", "GEMINI", prompt, gemini_raw, max_rounds)
 
 
 def _ask_agent_with_fallback(ask_ai, provider: str, sender: str) -> None:
