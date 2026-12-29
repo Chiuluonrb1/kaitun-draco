@@ -1,4 +1,5 @@
 import ReplayKit
+import UIKit
 import SwiftUI
 
 struct ScreenBroadcastPicker: UIViewRepresentable {
