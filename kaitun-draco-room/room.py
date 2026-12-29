@@ -808,6 +808,36 @@ def _save_generated_files(answer: str, creator: str) -> str:
     return visible
 
 
+def _save_generated_files(answer: str, creator: str) -> str:
+    """Save validated AI file blocks to Android Downloads or private exports."""
+    visible, files = _extract_file_blocks(answer)
+    if not files:
+        return visible
+    downloads = Path.home() / "storage" / "downloads"
+    target_dir = downloads / "AI-Room" if downloads.exists() and downloads.is_dir() else Path(__file__).resolve().parent / "exports"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    for name, body in files:
+        target = target_dir / name
+        stem, ext = os.path.splitext(name)
+        suffix = 1
+        while target.exists():
+            target = target_dir / f"{stem}_{suffix}{ext}"
+            suffix += 1
+            if suffix > 1000:
+                raise RuntimeError("Không tạo được tên file duy nhất.")
+        fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as stream:
+                stream.write(body)
+                stream.flush()
+                os.fsync(stream.fileno())
+        except Exception:
+            target.unlink(missing_ok=True)
+            raise
+        add_message("FILE_OUT", f"{target.name}\nĐã lưu trên điện thoại: {target}")
+    return visible
+
+
 def _review_one_answer(reviewer: str, author: str, prompt: str, answer: str) -> str:
     review_prompt = (
         f"YÊU CẦU GỐC:\n{prompt}\n\nCÂU TRẢ LỜI CỦA {author}:\n{answer}\n\n"
