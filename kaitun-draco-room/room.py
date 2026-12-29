@@ -44,6 +44,9 @@ SAFETY_RESERVE_VND = 15_000
 ACTIVE_BUDGET_VND = TOTAL_BUDGET_VND - SAFETY_RESERVE_VND
 MAX_OUTPUT_TOKENS = 512
 MAX_CONTEXT_BYTES = 12_000
+MAX_ARCHIVE_ENTRIES = 2_000
+MAX_ARCHIVE_UNPACKED_BYTES = 50_000_000
+MAX_OFFICE_XML_MEMBER_BYTES = 12_000_000
 HTTP_TIMEOUT_SECONDS = 45
 SYSTEM_PROMPT = (
     "Bạn là thành viên của Nhóm 2 thằng tay sai. "
@@ -830,23 +833,29 @@ def _review_one_answer(reviewer: str, author: str, prompt: str, answer: str) -> 
 def _review_and_revise(
     reviewer: str, author: str, prompt: str, answer: str, max_rounds: int = 3
 ) -> str:
-    """Review and revise repeatedly, stopping only on explicit agreement or a safe cap."""
+    """Review and revise repeatedly, stopping on agreement, shutdown, or safe cap."""
     current_answer = answer
     last_review = ""
     for round_number in range(1, max_rounds + 1):
+        if stop_event.is_set():
+            return current_answer
         review = _review_one_answer(reviewer, author, prompt, current_answer)
+        if stop_event.is_set():
+            return current_answer
         if _gemini_agrees(review):
             return current_answer
         last_review = review
         add_message(
             reviewer,
-            f"Phản biện câu trả lời của {author} (vòng {round_number}/{max_rounds}):\n{review}",
+            f"Phản biện câu trả lời của {author} (vòng {round_number}/{max_rounds}):\\n{review}",
         )
+        if stop_event.is_set():
+            return current_answer
         revised_raw, _ = _ask_direct_text(
             "openai" if author == "GPT" else "gemini",
             SYSTEM_PROMPT,
-            f"YÊU CẦU:\n{prompt}\n\nBẢN CỦA BẠN:\n{current_answer}\n\n"
-            f"PHẢN BIỆN VÒNG {round_number}:\n{review}\n\n"
+            f"YÊU CẦU:\\n{prompt}\\n\\nBẢN CỦA BẠN:\\n{current_answer}\\n\\n"
+            f"PHẢN BIỆN VÒNG {round_number}:\\n{review}\\n\\n"
             "Tự kiểm chứng từng ý phản biện, chỉ sửa điểm sai có căn cứ, "
             "giữ lại phần đúng và trả bản hoàn chỉnh. "
             "Nếu xuất tệp, dùng <<FILE: ten.ext>> ... <<END FILE>>.",
@@ -855,12 +864,16 @@ def _review_and_revise(
         add_message(author, revised_visible or "(Đã cập nhật tệp ở mục bên dưới.)")
         current_answer = revised_raw
 
+    if stop_event.is_set():
+        return current_answer
     final_review = _review_one_answer(reviewer, author, prompt, current_answer)
+    if stop_event.is_set():
+        return current_answer
     if not _gemini_agrees(final_review):
         add_message(
             reviewer,
             f"Vẫn còn điểm chưa thống nhất về câu trả lời của {author} "
-            f"sau {max_rounds} vòng sửa:\n{final_review or last_review}",
+            f"sau {max_rounds} vòng sửa:\\n{final_review or last_review}",
         )
     return current_answer
 
@@ -869,14 +882,23 @@ def run_group_turn(prompt: str, max_rounds: int = 3) -> None:
     """Both AIs answer independently, then cross-check until agreement or the safe cap."""
     if not isinstance(max_rounds, int) or not 1 <= max_rounds <= 3:
         raise ValueError("Số vòng phản biện phải từ 1 đến 3 để giới hạn chi phí API.")
+    if stop_event.is_set():
+        return
     gpt_raw, _ = ask_chatgpt()
+    if stop_event.is_set():
+        gpt_answer = _save_generated_files(gpt_raw, "GPT")
+        add_message("GPT", gpt_answer or "(ChatGPT đã xuất tệp ở mục bên dưới.)")
+        return
     gemini_raw, _ = ask_gemini()
     gpt_answer = _save_generated_files(gpt_raw, "GPT")
     gemini_answer = _save_generated_files(gemini_raw, "GEMINI")
     add_message("GPT", gpt_answer or "(ChatGPT đã xuất tệp ở mục bên dưới.)")
     add_message("GEMINI", gemini_answer or "(Gemini đã xuất tệp ở mục bên dưới.)")
+    if stop_event.is_set():
+        return
     _review_and_revise("GEMINI", "GPT", prompt, gpt_raw, max_rounds)
     _review_and_revise("GPT", "GEMINI", prompt, gemini_raw, max_rounds)
+
 
 
 def _ask_agent_with_fallback(ask_ai, provider: str, sender: str) -> None:
@@ -1012,14 +1034,53 @@ def save_text_file(arguments: str) -> str:
     return f"Đã lưu {len(lines) // 3} mục vào: {target}"
 
 
+def _validate_office_archive(archive: zipfile.ZipFile) -> set[str]:
+    """Reject oversized or ambiguous Office archives before reading XML data."""
+    infos = archive.infolist()
+    if len(infos) > MAX_ARCHIVE_ENTRIES:
+        raise RuntimeError("Tệp Office có quá nhiều thành phần nén.")
+    names = [info.filename for info in infos]
+    if len(set(names)) != len(names):
+        raise RuntimeError("Tệp Office có tên thành phần bị trùng.")
+    total_unpacked = 0
+    for info in infos:
+        if info.file_size < 0 or info.compress_size < 0:
+            raise RuntimeError("Tệp Office có kích thước thành phần không hợp lệ.")
+        total_unpacked += info.file_size
+        if total_unpacked > MAX_ARCHIVE_UNPACKED_BYTES:
+            raise RuntimeError("Tệp Office giải nén vượt giới hạn an toàn 50 MB.")
+        is_xml_payload = (
+            info.filename in ("word/document.xml", "xl/sharedStrings.xml")
+            or (
+                info.filename.startswith("xl/worksheets/sheet")
+                and info.filename.endswith(".xml")
+            )
+        )
+        if is_xml_payload and info.file_size > MAX_OFFICE_XML_MEMBER_BYTES:
+            raise RuntimeError("Thành phần XML Office vượt giới hạn an toàn 12 MB.")
+    return set(names)
+
+
+def _read_office_member(archive: zipfile.ZipFile, name: str) -> bytes:
+    """Read one Office XML member with a hard decompressed-byte limit."""
+    info = archive.getinfo(name)
+    if info.file_size > MAX_OFFICE_XML_MEMBER_BYTES:
+        raise RuntimeError("Thành phần XML Office vượt giới hạn an toàn 12 MB.")
+    with archive.open(name, "r") as stream:
+        raw = stream.read(MAX_OFFICE_XML_MEMBER_BYTES + 1)
+    if len(raw) > MAX_OFFICE_XML_MEMBER_BYTES:
+        raise RuntimeError("Thành phần XML Office vượt giới hạn an toàn 12 MB.")
+    return raw
+
+
 def _detect_upload_type(raw: bytes) -> tuple[str, str]:
     if raw.startswith(b"%PDF-"):
         return "pdf", ".pdf"
-    if raw.startswith(b"PK\x03\x04"):
+    if raw.startswith(b"PK\\x03\\x04"):
         try:
             import io
             with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-                names = set(archive.namelist())
+                names = _validate_office_archive(archive)
             if "word/document.xml" in names:
                 return "docx", ".docx"
             if "xl/workbook.xml" in names:
@@ -1027,9 +1088,9 @@ def _detect_upload_type(raw: bytes) -> tuple[str, str]:
         except Exception:
             pass
         return "zip", ".zip"
-    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+    if raw.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):
         return "image", ".png"
-    if raw.startswith(b"\xff\xd8\xff"):
+    if raw.startswith(b"\\xff\\xd8\\xff"):
         return "image", ".jpg"
     if raw.startswith((b"GIF87a", b"GIF89a")):
         return "image", ".gif"
@@ -1054,17 +1115,18 @@ def _extract_upload_text(path: Path, kind: str) -> str:
     if kind in ("docx", "xlsx"):
         import io
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            names = _validate_office_archive(archive)
             if kind == "docx":
-                root = ET.fromstring(archive.read("word/document.xml"))
-                return "\n".join("".join(p.itertext()) for p in root.iter() if p.tag.endswith("}p"))[:12000]
+                root = ET.fromstring(_read_office_member(archive, "word/document.xml"))
+                return "\\n".join("".join(p.itertext()) for p in root.iter() if p.tag.endswith("}p"))[:12000]
             shared = []
-            if "xl/sharedStrings.xml" in archive.namelist():
-                root = ET.fromstring(archive.read("xl/sharedStrings.xml"))
+            if "xl/sharedStrings.xml" in names:
+                root = ET.fromstring(_read_office_member(archive, "xl/sharedStrings.xml"))
                 shared = ["".join(item.itertext()) for item in root]
             rows = []
-            sheets = sorted(n for n in archive.namelist() if n.startswith("xl/worksheets/sheet") and n.endswith(".xml"))
+            sheets = sorted(n for n in names if n.startswith("xl/worksheets/sheet") and n.endswith(".xml"))
             for sheet in sheets[:10]:
-                root = ET.fromstring(archive.read(sheet))
+                root = ET.fromstring(_read_office_member(archive, sheet))
                 for row in root.iter():
                     if not row.tag.endswith("}row"):
                         continue
@@ -1083,10 +1145,10 @@ def _extract_upload_text(path: Path, kind: str) -> str:
                         elif inline is not None:
                             item = "".join(inline.itertext())
                         values.append(item)
-                    rows.append("\t".join(values))
+                    rows.append("\\t".join(values))
                     if len(rows) >= 300:
                         break
-            return "\n".join(rows)[:12000]
+            return "\\n".join(rows)[:12000]
     if kind == "image":
         return "Đã đính kèm ảnh, nhưng AI Room bản hiện tại chưa có OCR/thị giác để đọc nội dung ảnh."
     return "Tệp nhị phân chưa hỗ trợ trích xuất nội dung."
