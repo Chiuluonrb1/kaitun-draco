@@ -278,7 +278,7 @@ def test_mfa_enrollment_encrypts_secret_and_enforces_login():
         cleanup(engine, path, old)
 
 
-def test_screen_session_requires_device_consent_and_owner_only_viewer_ticket():
+def test_screen_session_requires_device_consent_and_authorized_admin_viewer_ticket():
     client, owner_token, engine, path, old = make_client(role="owner")
     try:
         owner_headers = {"Authorization": "Bearer " + owner_token}
@@ -304,6 +304,9 @@ def test_screen_session_requires_device_consent_and_owner_only_viewer_ticket():
         assert created.status_code == 201
         session_id = created.json()["session_id"]
         assert created.json()["state"] == "requested"
+        pending = client.get("/v1/device/screen-sessions", headers=device_headers)
+        assert pending.status_code == 200
+        assert [item["session_id"] for item in pending.json()] == [session_id]
 
         accepted = client.post(f"/v1/device/screen-sessions/{session_id}/accept", headers=device_headers)
         assert accepted.status_code == 200
@@ -328,6 +331,21 @@ def test_screen_session_requires_device_consent_and_owner_only_viewer_ticket():
         viewer_headers = {"Authorization": "Bearer " + viewer_login.json()["access_token"]}
         denied = client.post(f"/v1/screen-sessions/{session_id}/viewer-ticket", headers=viewer_headers)
         assert denied.status_code == 403
+
+        security_created = client.post("/v1/admins", headers=owner_headers, json={
+            "email": "screen-security@example.com",
+            "password": "Screen-security-admin-password-61",
+            "role": "security_admin"
+        })
+        assert security_created.status_code == 201
+        security_login = client.post("/v1/auth/login", json={
+            "email": "screen-security@example.com",
+            "password": "Screen-security-admin-password-61"
+        })
+        security_headers = {"Authorization": "Bearer " + security_login.json()["access_token"]}
+        security_ticket = client.post(f"/v1/screen-sessions/{session_id}/viewer-ticket", headers=security_headers)
+        assert security_ticket.status_code == 403  # Not the admin who requested this session.
+        assert client.post(f"/v1/screen-sessions/{session_id}/viewer-ticket", headers=owner_headers).status_code == 200
 
         revoked = client.delete("/v1/device/screen-consents/media-projection-session-01", headers=device_headers)
         assert revoked.status_code == 200

@@ -685,6 +685,34 @@ def create_screen_session(
     return {"session_id": session.id, "state": session.state, "device_id": device.id, "consent_expires_at": consent.expires_at.isoformat()}
 
 
+
+@app.get("/v1/device/screen-sessions", tags=["screen"])
+def list_device_screen_requests(
+    device: Device = Depends(current_device),
+    db: Session = Depends(get_db),
+) -> list[dict[str, str]]:
+    now = datetime.now(timezone.utc)
+    sessions = db.scalars(select(ScreenSession).where(
+        ScreenSession.device_id == device.id,
+        ScreenSession.state == "requested"
+    ).order_by(ScreenSession.created_at.asc()).limit(20)).all()
+    output: list[dict[str, str]] = []
+    for item in sessions:
+        consent = db.get(ScreenConsent, item.consent_id)
+        if consent is None or consent.revoked_at is not None or consent.expires_at.replace(tzinfo=timezone.utc) <= now:
+            item.state = "expired"
+            item.ended_at = now
+            continue
+        output.append({
+            "session_id": item.id,
+            "state": item.state,
+            "requested_at": item.created_at.isoformat(),
+            "consent_expires_at": consent.expires_at.isoformat(),
+        })
+    db.commit()
+    return output
+
+
 @app.post("/v1/device/screen-sessions/{session_id}/accept", tags=["screen"])
 def accept_screen_session(
     session_id: str,
@@ -751,12 +779,14 @@ async def admin_end_screen_session(
 @app.post("/v1/screen-sessions/{session_id}/viewer-ticket", tags=["screen"])
 def create_viewer_ticket(
     session_id: str,
-    owner: Admin = Depends(require_roles(Role.OWNER)),
+    admin: Admin = Depends(require_roles(Role.OWNER, Role.SUPER_ADMIN, Role.SECURITY_ADMIN)),
     db: Session = Depends(get_db),
 ) -> dict[str, str]:
     session = db.get(ScreenSession, session_id)
     if session is None or session.state != "active":
         raise HTTPException(status_code=409, detail="Screen session is not active")
+    if admin.role != Role.OWNER and session.admin_id != admin.id:
+        raise HTTPException(status_code=403, detail="Only the requesting admin or Owner can view this session")
     consent = db.get(ScreenConsent, session.consent_id)
     now = datetime.now(timezone.utc)
     if consent is None or consent.revoked_at is not None or consent.expires_at.replace(tzinfo=timezone.utc) <= now:
@@ -764,7 +794,7 @@ def create_viewer_ticket(
     raw = secrets.token_urlsafe(32)
     ticket = ScreenTicket(
         id=str(uuid.uuid4()), session_id=session.id, audience="viewer",
-        admin_id=owner.id, token_digest=sha256(raw.encode()).hexdigest(),
+        admin_id=admin.id, token_digest=sha256(raw.encode()).hexdigest(),
         expires_at=now + timedelta(seconds=30)
     )
     db.add(ticket)
@@ -858,7 +888,7 @@ async def screen_signaling(
     role = ticket_row.audience
     if role == "viewer":
         admin = db.get(Admin, ticket_row.admin_id) if ticket_row.admin_id else None
-        if admin is None or not admin.active or admin.role != Role.OWNER:
+        if admin is None or not admin.active or admin.role not in {Role.OWNER, Role.SUPER_ADMIN, Role.SECURITY_ADMIN} or (admin.role != Role.OWNER and admin.id != session.admin_id):
             await websocket.close(code=4403)
             return
     elif role == "device":
