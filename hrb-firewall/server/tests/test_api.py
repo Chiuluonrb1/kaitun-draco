@@ -278,7 +278,7 @@ def test_mfa_enrollment_encrypts_secret_and_enforces_login():
         cleanup(engine, path, old)
 
 
-def test_screen_session_requires_device_consent_and_authorized_admin_viewer_ticket():
+def test_screen_session_requires_device_consent_and_owner_only_viewer_ticket():
     client, owner_token, engine, path, old = make_client(role="owner")
     try:
         owner_headers = {"Authorization": "Bearer " + owner_token}
@@ -345,7 +345,7 @@ def test_screen_session_requires_device_consent_and_authorized_admin_viewer_tick
         })
         security_headers = {"Authorization": "Bearer " + security_login.json()["access_token"]}
         security_ticket = client.post(f"/v1/screen-sessions/{session_id}/viewer-ticket", headers=security_headers)
-        assert security_ticket.status_code == 403  # Not the admin who requested this session.
+        assert security_ticket.status_code == 403  # Only Owner may view any screen session.
         assert client.post(f"/v1/screen-sessions/{session_id}/viewer-ticket", headers=owner_headers).status_code == 200
 
         decline_request = client.post("/v1/screen-sessions", headers=owner_headers, json={"device_id": device_id})

@@ -17,7 +17,7 @@
 - FastAPI health, admin login/logout, server-enforced RBAC, TOTP MFA setup/confirm/disable, session revocation, admin lifecycle, and audit event listing.
 - One-time device enrollment, device credentials, heartbeat, revocation, authenticated Deep Scan result ingestion, and scan history.
 - PostgreSQL schema, SQLAlchemy models, Docker Compose with localhost-only API port and private database network.
-- Screen-session control plane is implemented at the API layer: short-lived device consent records, admin requests, device request listing/accept/reject/revoke, and single-use signaling tickets. Android now registers a 10-minute consent after MediaProjection approval and exposes an explicit on-device accept/reject flow. Owner can view any active session; Super Admin/Security Admin can obtain a viewer ticket only for a session they requested. iOS does not yet connect ReplayKit consent to this API, and WebRTC media clients are not connected.
+- Screen-session control plane is implemented at the API layer: short-lived device consent records, admin requests, device request listing/accept/reject/revoke, and single-use signaling tickets. Android now registers a 10-minute consent after MediaProjection approval and exposes an explicit on-device accept/reject flow. Only Owner can obtain a viewer ticket or view a screen session; other admin roles cannot view screen media. iOS does not yet connect ReplayKit consent to this API, and WebRTC media clients are not connected.
 
 ### Android
 - Kotlin app source and CI build.
