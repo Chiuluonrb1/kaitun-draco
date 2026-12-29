@@ -854,19 +854,19 @@ def _review_and_revise(reviewer: str, author: str, prompt: str, answer: str) -> 
     if review.strip().upper().startswith("[ĐỒNG Ý]"):
         return answer
     add_message(reviewer, f"Phản biện câu trả lời của {author}:\n{review}")
-    revised, _ = _ask_direct_text(
+    revised_raw, _ = _ask_direct_text(
         "openai" if author == "GPT" else "gemini",
         SYSTEM_PROMPT,
         f"YÊU CẦU:\n{prompt}\n\nBẢN CỦA BẠN:\n{answer}\n\nPHẢN BIỆN:\n{review}\n\n"
         "Tự kiểm chứng phản biện, sửa điểm sai có căn cứ và trả bản hoàn chỉnh. "
         "Nếu xuất tệp, dùng <<FILE: ten.ext>> ... <<END FILE>>.",
     )
-    revised = _save_generated_files(revised, author)
-    add_message(author, revised or "(Đã cập nhật tệp ở mục bên dưới.)")
-    final_review = _review_one_answer(reviewer, author, prompt, revised)
+    revised_visible = _save_generated_files(revised_raw, author)
+    add_message(author, revised_visible or "(Đã cập nhật tệp ở mục bên dưới.)")
+    final_review = _review_one_answer(reviewer, author, prompt, revised_raw)
     if not final_review.strip().upper().startswith("[ĐỒNG Ý]"):
         add_message(reviewer, f"Vẫn còn điểm chưa thống nhất về câu trả lời của {author}:\n{final_review}")
-    return revised
+    return revised_raw
 
 
 def run_group_turn(prompt: str, max_rounds: int = 1) -> None:
@@ -879,8 +879,8 @@ def run_group_turn(prompt: str, max_rounds: int = 1) -> None:
     gemini_answer = _save_generated_files(gemini_raw, "GEMINI")
     add_message("GPT", gpt_answer or "(ChatGPT đã xuất tệp ở mục bên dưới.)")
     add_message("GEMINI", gemini_answer or "(Gemini đã xuất tệp ở mục bên dưới.)")
-    _review_and_revise("GEMINI", "GPT", prompt, gpt_answer or gpt_raw)
-    _review_and_revise("GPT", "GEMINI", prompt, gemini_answer or gemini_raw)
+    _review_and_revise("GEMINI", "GPT", prompt, gpt_raw)
+    _review_and_revise("GPT", "GEMINI", prompt, gemini_raw)
 
 
 def _ask_agent_with_fallback(ask_ai, provider: str, sender: str) -> None:
