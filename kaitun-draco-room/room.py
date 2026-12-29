@@ -931,10 +931,12 @@ def run_group_turn(prompt: str, max_rounds: int = 1) -> None:
                 raw, cloud = None, False
                 add_message("SYSTEM", f"{display_name(sender)} gặp lỗi: {str(exc)[:180]}")
             results[sender] = (raw, cloud)
-            if raw is not None:
+            if raw is not None and cloud:
                 visible = _save_generated_files(raw, sender)
-                add_message(sender if cloud else sender + "_LOCAL",
-                            visible or f"({display_name(sender)} đã xuất tệp ở mục bên dưới.)")
+                add_message(
+                    sender,
+                    visible or f"({display_name(sender)} đã xuất tệp ở mục bên dưới.)"
+                )
 
     if stop_event.is_set():
         return
