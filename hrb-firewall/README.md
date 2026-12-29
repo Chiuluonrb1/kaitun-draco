@@ -16,7 +16,7 @@
 ### Private server
 - FastAPI health, admin login/logout, server-enforced RBAC, TOTP MFA setup/confirm/disable, session revocation, admin lifecycle, and audit event listing.
 - One-time device enrollment, device credentials, heartbeat, revocation, authenticated Deep Scan result ingestion, and scan history.
-- PostgreSQL schema, SQLAlchemy models, Docker Compose with localhost-only API port and private database/cache network.
+- PostgreSQL schema, SQLAlchemy models, Docker Compose with localhost-only API port and private database network.
 - Screen-session control plane is implemented: device OS-consent registration, admin requests, device-side accept/revoke, short-lived one-use signaling tickets, and owner-only viewer authorization. WebSocket signaling relays SDP/ICE messages only; actual WebRTC media clients are not connected yet.
 
 ### Android
