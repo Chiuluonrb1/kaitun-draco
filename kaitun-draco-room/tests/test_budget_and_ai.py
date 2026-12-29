@@ -887,9 +887,36 @@ class OfflineInstallerTests(unittest.TestCase):
         text = script.read_text(encoding="utf-8")
         self.assertIn("Qwen3-0.6B-Q4_K_M.gguf", text)
         self.assertIn("llama-server", text)
-        self.assertIn("LLAMA_BUILD_SERVER=ON", text)
+        self.assertIn("pkg install -y llama-cpp", text)
+        self.assertIn("llama-server", text)
+        self.assertNotIn("cmake --build", text)
         self.assertIn("https://huggingface.co/SandLogicTechnologies/Qwen3-GGUF/resolve/main/", text)
 
+
+    def test_termux_packaged_server_is_preferred_when_available(self):
+        import offline_ai
+
+        with tempfile.TemporaryDirectory() as temp:
+            prefix = Path(temp)
+            packaged = prefix / "bin" / "llama-server"
+            packaged.parent.mkdir()
+            packaged.write_text("binary-placeholder", encoding="utf-8")
+            packaged.chmod(0o755)
+            with patch.dict("os.environ", {"PREFIX": str(prefix)}, clear=True):
+                self.assertEqual(offline_ai._default_server_binary(), packaged)
+
+    def test_explicit_server_override_wins_over_termux_package(self):
+        import offline_ai
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            override = root / "custom-server"
+            override.write_text("binary-placeholder", encoding="utf-8")
+            with patch.dict("os.environ", {
+                "PREFIX": str(root / "prefix"),
+                "KDR_LLAMA_SERVER_BIN": str(override),
+            }, clear=True):
+                self.assertEqual(offline_ai._default_server_binary(), override)
 
     def test_ensure_local_server_starts_llama_cpp_when_not_running(self):
         import offline_ai
