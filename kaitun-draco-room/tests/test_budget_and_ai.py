@@ -378,6 +378,31 @@ class GPTGeminiDebateTests(unittest.TestCase):
         self.assertTrue(any("Vẫn còn điểm chưa thống nhất" in item for item in messages))
         self.assertTrue(any("Phản biện câu trả lời của GEMINI" in item for item in messages))
 
+    def test_debate_repeats_correction_until_explicit_agreement(self):
+        import room
+        direct_results = [
+            ("[CẦN SỬA] GPT còn thiếu điều kiện thứ nhất.", 0.02),
+            ("GPT sửa vòng một.", 0.03),
+            ("[CẦN SỬA] Vẫn còn thiếu điều kiện thứ hai.", 0.02),
+            ("GPT sửa vòng hai.", 0.03),
+            ("[ĐỒNG Ý] Bản GPT đã đủ và đúng.", 0.02),
+            ("[ĐỒNG Ý] Bản Gemini đã đúng.", 0.02),
+        ]
+        with patch.object(room, "ask_chatgpt", return_value=("Bản GPT.", 0.01)), \\
+             patch.object(room, "ask_gemini", return_value=("Bản Gemini.", 0.01)), \\
+             patch.object(room, "_ask_direct_text", side_effect=direct_results) as direct, \\
+             patch.object(room, "add_message") as add:
+            room.run_group_turn("Câu hỏi cần kiểm tra.", max_rounds=3)
+        self.assertEqual(direct.call_count, 6)
+        revisions = [
+            call.args[1] for call in add.call_args_list
+            if call.args[0] == "GPT" and "sửa vòng" in call.args[1]
+        ]
+        self.assertEqual(revisions, ["GPT sửa vòng một.", "GPT sửa vòng hai."])
+        self.assertFalse(any("Vẫn còn điểm chưa thống nhất" in call.args[1]
+                             for call in add.call_args_list))
+
+
     def test_file_block_parser_extracts_filename_and_content(self):
         import room
         answer = "Đây là file.\n<<FILE: hello.py>>\nprint('xin chào')\n<<END FILE>>\nXong."
