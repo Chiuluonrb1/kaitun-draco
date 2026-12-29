@@ -359,7 +359,8 @@ def test_screen_session_requires_device_consent_and_authorized_admin_viewer_tick
         assert revoked.status_code == 200
         rows = client.get("/v1/screen-sessions", headers=owner_headers)
         assert rows.status_code == 200
-        assert rows.json()[0]["state"] == "revoked"
+        session_row = next(item for item in rows.json() if item["session_id"] == session_id)
+        assert session_row["state"] == "revoked"
     finally:
         cleanup(engine, path, old)
 
