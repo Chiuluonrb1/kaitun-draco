@@ -795,7 +795,8 @@ def _save_generated_files(answer: str, creator: str) -> str:
             suffix += 1
             if suffix > 1000:
                 raise RuntimeError("Không tạo được tên file duy nhất.")
-        fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        file_mode = 0o644 if target_dir == downloads / "AI-Room" else 0o600
+        fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_EXCL, file_mode)
         try:
             with os.fdopen(fd, "w", encoding="utf-8", newline="") as stream:
                 stream.write(body)
@@ -1116,6 +1117,8 @@ def pick_and_attach_file() -> None:
         if target.stat().st_size > 4_000_000:
             raise RuntimeError("File vượt giới hạn 4 MB.")
         kind, ext = _detect_upload_type(target.read_bytes())
+        if kind in ("image", "binary", "zip"):
+            raise RuntimeError("Định dạng này chưa được hỗ trợ đọc. Hiện hỗ trợ văn bản, PDF, DOCX và XLSX.")
         name = "tep_dinh_kem" + ext
         extracted = _extract_upload_text(target, kind)
         content = (
@@ -1183,8 +1186,9 @@ def control_menu() -> None:
 def install_shell_commands() -> None:
     block = (
         "\n# >>> KAITUN DRACO AI ROOM COMMANDS >>>\n"
-        'menu() { python "$HOME/kaitun-draco-room/room.py" --menu; }\n'
-        'chat() { python "$HOME/kaitun-draco-room/room.py" --chat; }\n'
+        '/menu() { python "$HOME/kaitun-draco-room/room.py" --menu; }\n'
+        '/chat() { python "$HOME/kaitun-draco-room/room.py" --chat; }\n'
+        '/lichsu() { python "$HOME/kaitun-draco-room/room.py" --history; }\n'
         "# <<< KAITUN DRACO AI ROOM COMMANDS <<<\n"
     )
     for filename in (".bashrc", ".bash_profile"):
@@ -1199,7 +1203,7 @@ def install_shell_commands() -> None:
             print("Sao lưu:", backup)
         target.write_text(existing.rstrip() + block, encoding="utf-8")
         print("Đã thêm lệnh vào", target)
-    print("Dùng menu hoặc chat ở dấu nhắc Termux. Bash coi /menu là đường dẫn tuyệt đối nên không thể tạo alias /menu thông thường.")
+    print("Đã cài lệnh /menu, /chat và /lichsu cho Bash. Mở lại Termux hoặc nạp lại shell config.")
 
 
 def handle_command(command: str) -> bool:
