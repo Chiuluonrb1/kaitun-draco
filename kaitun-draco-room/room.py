@@ -878,24 +878,72 @@ def _review_and_revise(
     return current_answer
 
 
+def _ask_group_provider(ask_cloud, provider: str, sender: str) -> tuple[str | None, bool]:
+    """Try cloud once, then use loopback AI if that provider is unavailable."""
+    try:
+        answer, _ = ask_cloud()
+        return answer, True
+    except Exception:
+        # Do not expose provider errors or retry a potentially billable cloud call.
+        pass
+
+    if stop_event.is_set():
+        return None, False
+    try:
+        answer, elapsed = offline_ai.ask(provider)
+        visible = _save_generated_files(answer, sender)
+        add_message(sender + "_LOCAL", visible or "(AI cục bộ đã xuất tệp ở mục bên dưới.)")
+        add_message(
+            "SYSTEM",
+            f"{display_name(sender)} đang dùng mô hình AI cục bộ "
+            f"(offline/local, không tính phí API; {elapsed:.1f}s). "
+            "Đây không phải phản hồi từ dịch vụ ChatGPT/Gemini trên đám mây."
+        )
+        return answer, False
+    except Exception as local_error:
+        add_message(
+            "SYSTEM",
+            f"{display_name(sender)} chưa trả lời được. "
+            "Dịch vụ online không khả dụng và AI cục bộ chưa chạy được. "
+            f"Chi tiết offline: {str(local_error)[:220]}"
+        )
+        return None, False
+
+
 def run_group_turn(prompt: str, max_rounds: int = 3) -> None:
     """Both AIs answer independently, then cross-check until agreement or the safe cap."""
     if not isinstance(max_rounds, int) or not 1 <= max_rounds <= 3:
         raise ValueError("Số vòng phản biện phải từ 1 đến 3 để giới hạn chi phí API.")
     if stop_event.is_set():
         return
-    gpt_raw, _ = ask_chatgpt()
+
+    gpt_raw, gpt_cloud = _ask_group_provider(ask_chatgpt, "openai", "GPT")
     if stop_event.is_set():
-        gpt_answer = _save_generated_files(gpt_raw, "GPT")
-        add_message("GPT", gpt_answer or "(ChatGPT đã xuất tệp ở mục bên dưới.)")
+        if gpt_cloud and gpt_raw is not None:
+            visible = _save_generated_files(gpt_raw, "GPT")
+            add_message("GPT", visible or "(ChatGPT đã xuất tệp ở mục bên dưới.)")
         return
-    gemini_raw, _ = ask_gemini()
-    gpt_answer = _save_generated_files(gpt_raw, "GPT")
-    gemini_answer = _save_generated_files(gemini_raw, "GEMINI")
-    add_message("GPT", gpt_answer or "(ChatGPT đã xuất tệp ở mục bên dưới.)")
-    add_message("GEMINI", gemini_answer or "(Gemini đã xuất tệp ở mục bên dưới.)")
+
+    gemini_raw, gemini_cloud = _ask_group_provider(ask_gemini, "gemini", "GEMINI")
+    if gpt_cloud and gpt_raw is not None:
+        visible = _save_generated_files(gpt_raw, "GPT")
+        add_message("GPT", visible or "(ChatGPT đã xuất tệp ở mục bên dưới.)")
+    if gemini_cloud and gemini_raw is not None:
+        visible = _save_generated_files(gemini_raw, "GEMINI")
+        add_message("GEMINI", visible or "(Gemini đã xuất tệp ở mục bên dưới.)")
+
     if stop_event.is_set():
         return
+    if gpt_raw is None or gemini_raw is None:
+        return
+    if not (gpt_cloud and gemini_cloud):
+        add_message(
+            "SYSTEM",
+            "Đã chuyển vai bị lỗi sang AI cục bộ. Bỏ qua phản biện chéo ở lượt này "
+            "vì cần cả hai dịch vụ cloud hoạt động; câu trả lời local không phải GPT/Gemini cloud."
+        )
+        return
+
     _review_and_revise("GEMINI", "GPT", prompt, gpt_raw, max_rounds)
     _review_and_revise("GPT", "GEMINI", prompt, gemini_raw, max_rounds)
 
@@ -1512,7 +1560,7 @@ def main() -> int:
 
     app = build_app()
     worker_thread = threading.Thread(
-        target=_ai_worker, name="kaitun-ai-worker", daemon=False
+        target=_ai_worker, name="kaitun-ai-worker", daemon=True
     )
     worker_thread.start()
     menu_requested = False
