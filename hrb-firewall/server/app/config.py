@@ -1,16 +1,17 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    environment: str = "development"
-    bind_host: str = "127.0.0.1"
-    bind_port: int = 8000
-    log_level: str = "info"
-    database_url: str = "sqlite:///./hrb-firewall-dev.db"
-    redis_url: str = "redis://127.0.0.1:6379/0"
-    jwt_secret: str = ""
+    environment: str = Field(default="development", validation_alias="HRB_ENV")
+    bind_host: str = Field(default="127.0.0.1", validation_alias="HRB_BIND_HOST")
+    bind_port: int = Field(default=8000, validation_alias="HRB_BIND_PORT")
+    log_level: str = Field(default="info", validation_alias="HRB_LOG_LEVEL")
+    database_url: str = Field(default="sqlite:///./hrb-firewall-dev.db", validation_alias="HRB_DATABASE_URL")
+    redis_url: str = Field(default="redis://127.0.0.1:6379/0", validation_alias="HRB_REDIS_URL")
+    jwt_secret: str = Field(default="", validation_alias="HRB_JWT_SECRET")
 
-    model_config = SettingsConfigDict(env_prefix="HRB_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     def validate_for_startup(self) -> None:
         if self.environment.lower() == "production":

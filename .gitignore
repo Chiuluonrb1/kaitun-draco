@@ -1,0 +1,7 @@
+.env
+hrb-firewall/server/.env
+hrb-firewall/server/*.db
+hrb-firewall/server/.venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
