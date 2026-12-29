@@ -307,6 +307,7 @@ def test_screen_session_requires_device_consent_and_authorized_admin_viewer_tick
         pending = client.get("/v1/device/screen-sessions", headers=device_headers)
         assert pending.status_code == 200
         assert [item["session_id"] for item in pending.json()] == [session_id]
+        assert pending.json()[0]["requested_by"] == "test@example.com"
 
         accepted = client.post(f"/v1/device/screen-sessions/{session_id}/accept", headers=device_headers)
         assert accepted.status_code == 200

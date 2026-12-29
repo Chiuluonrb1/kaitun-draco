@@ -703,9 +703,11 @@ def list_device_screen_requests(
             item.state = "expired"
             item.ended_at = now
             continue
+        requester = db.get(Admin, item.admin_id)
         output.append({
             "session_id": item.id,
             "state": item.state,
+            "requested_by": requester.email if requester and requester.active else "Admin không còn hoạt động",
             "requested_at": item.created_at.isoformat(),
             "consent_expires_at": consent.expires_at.isoformat(),
         })

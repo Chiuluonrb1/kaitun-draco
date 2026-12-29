@@ -7,6 +7,12 @@ import java.net.URI
 import java.net.URL
 import java.time.Instant
 
+data class PendingScreenRequest(
+    val sessionId: String,
+    val requestedAt: String,
+    val requestedBy: String
+)
+
 class HRBApiClient(baseUrl: String) {
     private val base: String = validateBaseUrl(baseUrl)
 
@@ -51,13 +57,16 @@ class HRBApiClient(baseUrl: String) {
         delete("/v1/device/screen-consents/$sessionRef", deviceCredential)
     }
 
-    fun pendingScreenRequests(deviceCredential: String): List<Pair<String, String>> {
+    fun pendingScreenRequests(deviceCredential: String): List<PendingScreenRequest> {
         val rows = getArray("/v1/device/screen-sessions", deviceCredential)
         return (0 until rows.length()).mapNotNull { index ->
             val row = rows.optJSONObject(index) ?: return@mapNotNull null
             val id = row.optString("session_id")
-            val requested = row.optString("requested_at")
-            if (id.isBlank()) null else id to requested
+            if (id.isBlank()) null else PendingScreenRequest(
+                sessionId = id,
+                requestedAt = row.optString("requested_at"),
+                requestedBy = row.optString("requested_by", "Admin")
+            )
         }
     }
 

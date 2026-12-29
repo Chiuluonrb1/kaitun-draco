@@ -288,11 +288,11 @@ class MainActivity : Activity() {
                         if (requests.isEmpty()) {
                             status.text = "Không có yêu cầu xem màn hình đang chờ."
                         } else {
-                            val labels = requests.map { (id, requested) -> "$id • $requested" }.toTypedArray()
+                            val labels = requests.map { request -> "${request.requestedBy} • ${request.requestedAt}" }.toTypedArray()
                             AlertDialog.Builder(this)
                                 .setTitle("Yêu cầu xem màn hình")
                                 .setItems(labels) { _, index ->
-                                    val selected = requests[index].first
+                                    val selected = requests[index].sessionId
                                     AlertDialog.Builder(this)
                                         .setTitle("Chấp nhận phiên xem?")
                                         .setMessage("Chỉ chấp nhận nếu bạn biết và tin cậy quản trị viên đã yêu cầu. Bản hiện tại chưa truyền video.")
