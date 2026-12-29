@@ -4,12 +4,15 @@
 Standard library only. No daemon, auto-start, model loading, or file mutation.
 """
 from __future__ import annotations
+import io
 import json
 import os
 import shutil
 import subprocess
 import sys
-from pathlib import Path
+import tarfile
+import urllib.request
+from pathlib import Path, PurePosixPath
 from typing import Dict, Optional
 
 HOME = Path.home()
@@ -196,6 +199,57 @@ def show_tools() -> None:
     print(f"[CÓ] Hệ điều hành: {sys.platform}")
 
 
+
+def extract_hrb_firewall_archive(archive_bytes: bytes, workspace: Path) -> int:
+    """Extract only hrb-firewall regular files; preserve local secrets and data."""
+    root = workspace.resolve()
+    count = 0
+    with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as archive:
+        for member in archive.getmembers():
+            if not member.isfile():
+                continue
+            parts = PurePosixPath(member.name).parts
+            if ".." in parts or "." in parts or "hrb-firewall" not in parts:
+                continue
+            index = parts.index("hrb-firewall")
+            relative_parts = parts[index + 1:]
+            if not relative_parts:
+                continue
+            if any(part in {".git", ".venv", "node_modules", "dist", "build"} for part in relative_parts):
+                continue
+            relative = Path(*relative_parts)
+            if relative.name == ".env" or relative.suffix in {".db", ".sqlite", ".sqlite3"}:
+                continue
+            destination = (root / relative).resolve()
+            if root not in destination.parents:
+                continue
+            source = archive.extractfile(member)
+            if source is None:
+                continue
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with source, destination.open("wb") as output:
+                shutil.copyfileobj(source, output)
+            count += 1
+    return count
+
+
+def sync_hrb_firewall_source(workspace: Path) -> None:
+    """Fetch the public project branch and update only its HRB Firewall subtree."""
+    url = "https://codeload.github.com/Chiuluonrb1/kaitun-draco/tar.gz/refs/heads/feature/hrb-control-center"
+    request = urllib.request.Request(url, headers={"User-Agent": "HRB-Control-Center"})
+    print("Đang tải mã nguồn HRB Firewall từ nhánh feature/hrb-control-center...")
+    with urllib.request.urlopen(request, timeout=60) as response:
+        archive_bytes = response.read(50 * 1024 * 1024 + 1)
+    if len(archive_bytes) > 50 * 1024 * 1024:
+        raise RuntimeError("Gói mã nguồn vượt giới hạn 50 MB; đã hủy để bảo vệ bộ nhớ.")
+    workspace.mkdir(parents=True, exist_ok=True)
+    count = extract_hrb_firewall_archive(archive_bytes, workspace)
+    if count == 0:
+        raise RuntimeError("Không tìm thấy file HRB Firewall hợp lệ trong gói GitHub.")
+    print(f"[THÀNH CÔNG] Đã cập nhật {count} file vào: {workspace}")
+    print("Đã giữ nguyên .env, cơ sở dữ liệu và thư mục môi trường ảo.")
+
+
 def show_hrb_firewall() -> None:
     """Open the HRB Firewall project manager; never starts background services."""
     workspace = HOME / "hrb-firewall"
@@ -209,6 +263,7 @@ def show_hrb_firewall() -> None:
         print("2. Khởi tạo cấu trúc dự án (không ghi đè file)")
         print("3. Xem kế hoạch và giới hạn nền tảng")
         print("4. Mở thư mục dự án")
+        print("5. Tải/cập nhật mã nguồn từ GitHub")
         print("0. Quay lại Control Center")
         try:
             choice = input("\nHRB Firewall > ").strip()
@@ -270,6 +325,14 @@ def show_hrb_firewall() -> None:
             print("BẮT BUỘC: người dùng tự cấp quyền chia sẻ màn hình qua hệ điều hành.")
             print("Không quét toàn bộ sandbox ứng dụng iOS; không có antivirus nào bảo đảm 100%.")
             print("Mục này quản lý workspace; chưa tự cài APK, cấp quyền iOS hay triển khai VPS.")
+        elif choice == "5":
+            title("ĐỒNG BỘ MÃ NGUỒN HRB FIREWALL")
+            print("Chỉ cập nhật thư mục hrb-firewall; không tải model AI hoặc sửa AI Room.")
+            print("Các file .env, database và môi trường ảo cục bộ được giữ nguyên.")
+            try:
+                sync_hrb_firewall_source(workspace)
+            except Exception as exc:
+                print(f"[LỖI] Đồng bộ thất bại: {type(exc).__name__}: {exc}")
         elif choice == "4":
             if not workspace.exists():
                 print(f"Chưa có thư mục. Chọn mục 2 để khởi tạo: {workspace}")
