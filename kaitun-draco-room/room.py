@@ -58,7 +58,9 @@ SYSTEM_PROMPT = (
     "toàn bộ test trên đúng snapshot GitHub trước khi ghi commit. Báo đúng SHA nếu commit thành công; "
     "không tuyên bố thành công nếu công cụ trả lỗi. Không đọc khóa, dữ liệu cá nhân, database, log, "
     "export hoặc tìm cách sửa nhánh main. "
-    "Khi được yêu cầu tạo tệp, hãy xuất khối <<FILE: ten.ext>> rồi nội dung rồi <<END FILE>>."
+    "Khi được yêu cầu tạo tệp, hãy xuất khối <<FILE: ten.ext>> rồi nội dung rồi <<END FILE>>. "
+    "Chỉ xuất tệp văn bản/mã nguồn như txt, md, py, js, json, csv, html, css, xml, yaml, sh, lua; "
+    "không giả dạng nội dung văn bản thành PDF/DOCX/XLSX nhị phân."
 )
 
 messages: list[dict[str, Any]] = []
@@ -774,7 +776,8 @@ def _extract_file_blocks(answer: str) -> tuple[str, list[tuple[str, str]]]:
     for match in pattern.finditer(str(answer)):
         name = Path(match.group(1).strip()).name
         body = match.group(2)
-        if name and name not in (".", "..") and re.fullmatch(r"[A-Za-z0-9._-]{1,100}", name) and len(body.encode("utf-8")) <= 1_000_000:
+        allowed_extensions = {".txt", ".md", ".py", ".js", ".ts", ".json", ".csv", ".html", ".css", ".xml", ".yaml", ".yml", ".sh", ".lua", ".sql", ".toml", ".ini", ".java", ".kt", ".c", ".cpp", ".h", ".go", ".rs", ".swift", ".rb", ".php", ".jsx", ".tsx"}
+        if name and name not in (".", "..") and re.fullmatch(r"[A-Za-z0-9._-]{1,100}", name) and len(body.encode("utf-8")) <= 1_000_000 and Path(name).suffix.lower() in allowed_extensions:
             files.append((name, body))
     return pattern.sub("", str(answer)).strip(), files
 
@@ -1175,9 +1178,9 @@ def install_shell_commands() -> None:
             backup = target.with_name(target.name + ".backup-" + datetime.now().strftime("%Y%m%d-%H%M%S"))
             shutil.copy2(target, backup)
             print("Sao lưu:", backup)
-        target.write_text(existing.rstrip() + block, encoding="utf-8")
+        target.write_text(block + "\n" + existing.lstrip(), encoding="utf-8")
         print("Đã thêm lệnh vào", target)
-    print("Đã cài lệnh /menu, /chat và /lichsu cho Bash. Mở lại Termux hoặc nạp lại shell config.")
+    print("Đã cài /menu, /chat và /lichsu trước lệnh tự khởi động. Mở lại Termux hoặc nạp lại shell config.")
 
 
 def handle_command(command: str) -> bool:
