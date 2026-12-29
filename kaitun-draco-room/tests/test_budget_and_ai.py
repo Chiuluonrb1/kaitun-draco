@@ -814,6 +814,11 @@ class OfflineAIFallbackTests(unittest.TestCase):
                 ("http://127.0.0.1:9090/v1/chat/completions", "qwen-local", 30),
             )
 
+    def test_local_default_timeout_allows_slow_mobile_inference(self):
+        import offline_ai
+        with patch.dict("os.environ", {}, clear=True):
+            self.assertEqual(offline_ai._configuration()[2], 240)
+
     def test_local_reply_uses_loopback_and_does_not_require_api_key(self):
         import offline_ai
         from unittest.mock import patch
