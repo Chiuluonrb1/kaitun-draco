@@ -986,6 +986,123 @@ def save_text_file(arguments: str) -> str:
     return f"Đã lưu {len(lines) // 3} mục vào: {target}"
 
 
+def _detect_upload_type(raw: bytes) -> tuple[str, str]:
+    if raw.startswith(b"%PDF-"):
+        return "pdf", ".pdf"
+    if raw.startswith(b"PK\x03\x04"):
+        try:
+            import io
+            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                names = set(archive.namelist())
+            if "word/document.xml" in names:
+                return "docx", ".docx"
+            if "xl/workbook.xml" in names:
+                return "xlsx", ".xlsx"
+        except Exception:
+            pass
+        return "zip", ".zip"
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image", ".png"
+    if raw.startswith(b"\xff\xd8\xff"):
+        return "image", ".jpg"
+    if raw.startswith((b"GIF87a", b"GIF89a")):
+        return "image", ".gif"
+    try:
+        raw.decode("utf-8-sig")
+        return "text", ".txt"
+    except UnicodeDecodeError:
+        return "binary", ".bin"
+
+
+def _extract_upload_text(path: Path, kind: str) -> str:
+    raw = path.read_bytes()
+    if kind == "text":
+        return raw.decode("utf-8-sig")[:12000]
+    if kind == "pdf":
+        try:
+            from pypdf import PdfReader
+        except ImportError as exc:
+            raise RuntimeError("PDF cần cài pypdf bằng: pip install pypdf") from exc
+        reader = PdfReader(str(path))
+        return "\n".join((page.extract_text() or "") for page in reader.pages[:30])[:12000]
+    if kind in ("docx", "xlsx"):
+        import io
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            if kind == "docx":
+                root = ET.fromstring(archive.read("word/document.xml"))
+                return "\n".join("".join(p.itertext()) for p in root.iter() if p.tag.endswith("}p"))[:12000]
+            shared = []
+            if "xl/sharedStrings.xml" in archive.namelist():
+                root = ET.fromstring(archive.read("xl/sharedStrings.xml"))
+                shared = ["".join(item.itertext()) for item in root]
+            rows = []
+            sheets = sorted(n for n in archive.namelist() if n.startswith("xl/worksheets/sheet") and n.endswith(".xml"))
+            for sheet in sheets[:10]:
+                root = ET.fromstring(archive.read(sheet))
+                for row in root.iter():
+                    if not row.tag.endswith("}row"):
+                        continue
+                    values = []
+                    for cell in row:
+                        if not cell.tag.endswith("}c"):
+                            continue
+                        value = next((node for node in cell if node.tag.endswith("}v")), None)
+                        inline = next((node for node in cell if node.tag.endswith("}is")), None)
+                        item = (value.text or "") if value is not None else ""
+                        if value is not None and cell.attrib.get("t") == "s":
+                            try:
+                                item = shared[int(item)]
+                            except (ValueError, IndexError):
+                                pass
+                        elif inline is not None:
+                            item = "".join(inline.itertext())
+                        values.append(item)
+                    rows.append("\t".join(values))
+                    if len(rows) >= 300:
+                        break
+            return "\n".join(rows)[:12000]
+    if kind == "image":
+        return "Đã đính kèm ảnh, nhưng AI Room bản hiện tại chưa có OCR/thị giác để đọc nội dung ảnh."
+    return "Tệp nhị phân chưa hỗ trợ trích xuất nội dung."
+
+
+def pick_and_attach_file() -> None:
+    picker = shutil.which("termux-storage-get")
+    if not picker:
+        add_message("SYSTEM", "Chưa có termux-storage-get. Cần ứng dụng Termux:API và gói termux-api.")
+        return
+    incoming = Path(__file__).resolve().parent / "data" / "incoming"
+    incoming.mkdir(parents=True, exist_ok=True)
+    target = incoming / "selected_upload.bin"
+    try:
+        target.unlink(missing_ok=True)
+        result = subprocess.run(
+            [picker, str(target)], timeout=180, check=False,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+        )
+        if result.returncode != 0 or not target.is_file():
+            add_message("SYSTEM", "Chưa nhận được file (có thể đã hủy chọn).")
+            return
+        if target.stat().st_size > 4_000_000:
+            raise RuntimeError("File vượt giới hạn 4 MB.")
+        kind, ext = _detect_upload_type(target.read_bytes())
+        name = "tep_dinh_kem" + ext
+        extracted = _extract_upload_text(target, kind)
+        content = (
+            f"Tên file: {name}\nLoại: {kind}\n"
+            f"Nội dung trích xuất (giới hạn 12.000 ký tự):\n{extracted or '(Không có văn bản trích xuất được.)'}"
+        )
+        add_message("FILE", content)
+        add_message("SYSTEM", "Đã đính kèm file vào ngữ cảnh. Gửi yêu cầu tiếp theo để ChatGPT và Gemini cùng đọc.")
+    except Exception as exc:
+        add_message("SYSTEM", "Không đọc được file: " + str(exc)[:240])
+    finally:
+        try:
+            target.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def handle_command(command: str) -> bool:
     value = command.strip().lower()
     if value in ("/exit", "/quit"):
@@ -995,7 +1112,7 @@ def handle_command(command: str) -> bool:
     if value == "/help":
         add_message(
             "SYSTEM",
-            "Lệnh: /help, /input, /budget, /status, /offline, /github, /keys, /count, /history, /setup, /save, /exit. "
+            "Lệnh: /help, /menu, /chat, /file, /lichsu, /input, /budget, /status, /offline, /github, /keys, /count, /history, /setup, /save, /exit. "
             "Có API key thì dùng ChatGPT/Gemini online; khi thiếu key hoặc mất mạng, tự chuyển sang AI cục bộ "
             "nếu llama-server đang chạy. GitHub chỉ thao tác trên nhánh bridge/kaitun-draco-room."
         )
@@ -1060,12 +1177,19 @@ def handle_command(command: str) -> bool:
             "SYSTEM", f"Tổng số tin nhắn đã lưu: {storage.count_messages()}."
         )
         return True
-    if value == "/history":
-        add_message(
-            "SYSTEM",
-            f"Đang lưu {storage.count_messages()} tin nhắn; "
-            f"màn hình đang nạp tối đa {len(messages)} tin gần nhất."
-        )
+    if value == "/lichsu" or value == "/history":
+        recent = storage.get_history(limit=8)
+        lines = [f"Tổng đã lưu: {storage.count_messages()} tin. 8 tin gần nhất:"]
+        for item in recent:
+            sender = str(item.get("sender", "SYSTEM")).upper()
+            content = str(item.get("content", "")).replace("\n", " ")
+            if sender == "FILE":
+                content = content.split("Nội dung trích xuất", 1)[0].strip()
+            lines.append(f"[{format_timestamp(item.get('created_at'))}] {display_name(sender)}: {content[:150]}")
+        add_message("SYSTEM", "\n".join(lines))
+        return True
+    if value == "/file":
+        pick_and_attach_file()
         return True
     if value == "/setup":
         add_message(
