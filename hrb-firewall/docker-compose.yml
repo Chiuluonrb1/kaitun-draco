@@ -1,0 +1,40 @@
+services:
+  api:
+    build: ./server
+    env_file:
+      - ./server/.env
+    environment:
+      HRB_ENV: development
+      HRB_DATABASE_URL: postgresql://hrb_app:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:5432/hrb
+      HRB_REDIS_URL: redis://redis:6379/0
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    restart: unless-stopped
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: hrb
+      POSTGRES_USER: hrb_app
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - hrb_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hrb_app -d hrb"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - hrb_redis:/data
+    restart: unless-stopped
+volumes:
+  hrb_postgres:
+  hrb_redis:
