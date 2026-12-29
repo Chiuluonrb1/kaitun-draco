@@ -26,3 +26,11 @@ jobs:
       - name: Build dashboard
         working-directory: hrb-firewall/dashboard
         run: npm run build
+
+      - name: Upload dashboard build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hrb-firewall-dashboard-dist
+          path: hrb-firewall/dashboard/dist/
+          if-no-files-found: error
+          retention-days: 14

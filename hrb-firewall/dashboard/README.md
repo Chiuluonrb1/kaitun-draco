@@ -20,3 +20,5 @@ npm install
 npm run dev
 ```
 Set `VITE_HRB_API_URL` to the API origin if it is not `http://127.0.0.1:8000`. Configure `HRB_CORS_ORIGINS` on the server to include the exact dashboard origin. Production origins must use HTTPS.
+
+For a production build, copy `.env.example` to `.env` and set `VITE_HRB_API_URL` to the HTTPS API origin before running `npm run build`. GitHub Actions uploads the compiled `dist/` directory as `hrb-firewall-dashboard-dist` for 14 days; it is a static frontend bundle, not a hosted service.
