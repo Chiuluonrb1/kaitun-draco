@@ -1,0 +1,171 @@
+import { FormEvent, useCallback, useEffect, useState } from "react";
+import { API_BASE, api, Admin, Device, AuditEvent } from "./api";
+
+type Identity = { id: string; email: string; role: string };
+type LoginResponse = { access_token: string; token_type: string; expires_in: string };
+type InviteResponse = { enrollment_token: string; expires_at: string };
+
+export default function App() {
+  const [token, setToken] = useState<string | null>(null);
+  const [identity, setIdentity] = useState<Identity | null>(null);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [admins, setAdmins] = useState<Admin[]>([]);
+  const [devices, setDevices] = useState<Device[]>([]);
+  const [audit, setAudit] = useState<AuditEvent[]>([]);
+  const [newAdminEmail, setNewAdminEmail] = useState("");
+  const [newAdminPassword, setNewAdminPassword] = useState("");
+  const [newAdminRole, setNewAdminRole] = useState("security_admin");
+  const [invite, setInvite] = useState<InviteResponse | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const refresh = useCallback(async (auth: string) => {
+    const [deviceRows, auditRows] = await Promise.all([
+      api<Device[]>("/v1/devices", auth),
+      api<AuditEvent[]>("/v1/audit?limit=50", auth)
+    ]);
+    setDevices(deviceRows);
+    setAudit(auditRows);
+    try {
+      setAdmins(await api<Admin[]>("/v1/admins", auth));
+    } catch {
+      setAdmins([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    Promise.all([
+      api<Identity>("/v1/admin/me", token),
+      refresh(token)
+    ]).then(([me]) => {
+      if (active) setIdentity(me);
+    }).catch((reason: Error) => {
+      if (active) {
+        setError(reason.message);
+        setToken(null);
+        setIdentity(null);
+      }
+    });
+    return () => { active = false; };
+  }, [token, refresh]);
+
+  async function handleLogin(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true); setError("");
+    try {
+      const result = await api<LoginResponse>("/v1/auth/login", null, {
+        method: "POST", body: JSON.stringify({ email, password })
+      });
+      setToken(result.access_token);
+      setPassword("");
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally { setBusy(false); }
+  }
+
+  async function handleLogout() {
+    if (token) await api("/v1/auth/logout", token, { method: "POST" }).catch(() => undefined);
+    setToken(null); setIdentity(null); setAdmins([]); setDevices([]); setAudit([]); setInvite(null);
+  }
+
+  async function createInvite() {
+    if (!token) return;
+    setBusy(true); setError("");
+    try {
+      setInvite(await api<InviteResponse>("/v1/devices/enrollment-tokens", token, {
+        method: "POST", body: JSON.stringify({ expires_minutes: 15 })
+      }));
+    } catch (reason) { setError((reason as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  async function createAdmin(event: FormEvent) {
+    event.preventDefault();
+    if (!token) return;
+    setBusy(true); setError("");
+    try {
+      await api("/v1/admins", token, {
+        method: "POST",
+        body: JSON.stringify({ email: newAdminEmail, password: newAdminPassword, role: newAdminRole })
+      });
+      setNewAdminEmail(""); setNewAdminPassword("");
+      await refresh(token);
+    } catch (reason) { setError((reason as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  async function revokeDevice(id: string) {
+    if (!token || !window.confirm("Thu hồi quyền kết nối thiết bị này?")) return;
+    try {
+      await api(`/v1/devices/${id}`, token, { method: "DELETE" });
+      await refresh(token);
+    } catch (reason) { setError((reason as Error).message); }
+  }
+
+  if (!token || !identity) {
+    return <main className="login-shell">
+      <section className="login-card">
+        <div className="eyebrow">PRIVATE SECURITY CONSOLE</div>
+        <h1>HRB Firewall</h1>
+        <p>Đăng nhập bằng tài khoản quản trị đã được Owner tạo.</p>
+        <form onSubmit={handleLogin}>
+          <label>Email<input type="email" autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} required /></label>
+          <label>Mật khẩu<input type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required /></label>
+          <button disabled={busy}>{busy ? "Đang xác thực..." : "Đăng nhập"}</button>
+        </form>
+        {error && <p className="error">{error}</p>}
+        <small>API: {API_BASE} · Token chỉ lưu trong bộ nhớ phiên, không ghi localStorage.</small>
+      </section>
+    </main>;
+  }
+
+  const isOwner = identity.role === "owner";
+  const canInvite = isOwner || identity.role === "super_admin";
+  const canRevoke = canInvite;
+
+  return <main className="shell">
+    <header className="topbar">
+      <div><div className="eyebrow">HRB PRIVATE SERVER</div><h1>Firewall Control</h1></div>
+      <div className="account"><span>{identity.email}<small>{identity.role}</small></span><button className="secondary" onClick={handleLogout}>Đăng xuất</button></div>
+    </header>
+    {error && <div className="error banner">{error}<button className="secondary" onClick={() => setError("")}>Đóng</button></div>}
+    <section className="metrics">
+      <article><span>Thiết bị</span><strong>{devices.length}</strong></article>
+      <article><span>Quản trị viên hiển thị</span><strong>{admins.length || "—"}</strong></article>
+      <article><span>Sự kiện nhật ký</span><strong>{audit.length}</strong></article>
+      <article><span>Phiên màn hình</span><strong>Chưa bật</strong></article>
+    </section>
+
+    <section className="panel">
+      <div className="panel-head"><div><h2>Thiết bị đã đăng ký</h2><p>Thông tin trạng thái và lần kết nối gần nhất.</p></div><button className="secondary" onClick={() => refresh(token)}>Làm mới</button></div>
+      {canInvite && <div className="inline-action"><button onClick={createInvite} disabled={busy}>Tạo mã đăng ký thiết bị</button>
+        {invite && <div className="invite"><strong>Mã chỉ hiển thị một lần · hết hạn {new Date(invite.expires_at).toLocaleTimeString()}</strong><code>{invite.enrollment_token}</code><button className="secondary" onClick={() => navigator.clipboard.writeText(invite.enrollment_token)}>Sao chép mã</button></div>}
+      </div>}
+      <div className="table-wrap"><table><thead><tr><th>Tên thiết bị</th><th>Nền tảng</th><th>Phiên bản</th><th>Trạng thái</th><th>Lần cuối</th><th></th></tr></thead>
+        <tbody>{devices.map(device => <tr key={device.id}><td>{device.display_name}</td><td>{device.platform}</td><td>{device.app_version || "—"}</td><td><span className={device.status === "active" ? "status active" : "status"}>{device.status}</span></td><td>{device.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : "Chưa kết nối"}</td><td>{canRevoke && device.status === "active" && <button className="danger" onClick={() => revokeDevice(device.id)}>Thu hồi</button>}</td></tr>)}
+        {devices.length === 0 && <tr><td colSpan={6} className="empty">Chưa có thiết bị.</td></tr>}</tbody>
+      </table></div>
+    </section>
+
+    {isOwner && <section className="panel">
+      <div className="panel-head"><div><h2>Multi Admin</h2><p>Chỉ Owner được tạo hoặc quản lý tài khoản quản trị.</p></div></div>
+      <form className="admin-form" onSubmit={createAdmin}>
+        <label>Email<input type="email" value={newAdminEmail} onChange={e => setNewAdminEmail(e.target.value)} required /></label>
+        <label>Mật khẩu (tối thiểu 12 ký tự)<input type="password" minLength={12} value={newAdminPassword} onChange={e => setNewAdminPassword(e.target.value)} required /></label>
+        <label>Vai trò<select value={newAdminRole} onChange={e => setNewAdminRole(e.target.value)}><option value="super_admin">Super Admin</option><option value="security_admin">Security Admin</option><option value="viewer">Viewer</option></select></label>
+        <button disabled={busy}>Tạo tài khoản</button>
+      </form>
+      <div className="table-wrap"><table><thead><tr><th>Email</th><th>Vai trò</th><th>Trạng thái</th></tr></thead><tbody>{admins.map(item => <tr key={item.id}><td>{item.email}</td><td>{item.role}</td><td>{item.active}</td></tr>)}</tbody></table></div>
+    </section>}
+
+    <section className="panel">
+      <div className="panel-head"><div><h2>Nhật ký bảo mật</h2><p>Sự kiện quản trị và đăng ký thiết bị.</p></div></div>
+      <div className="table-wrap"><table><thead><tr><th>Thời gian</th><th>Sự kiện</th><th>Kết quả</th><th>Admin</th></tr></thead><tbody>{audit.map(event => <tr key={event.id}><td>{new Date(event.created_at).toLocaleString()}</td><td>{event.event_type}</td><td>{event.outcome}</td><td>{event.actor_admin_id ?? "Hệ thống"}</td></tr>)}
+        {audit.length === 0 && <tr><td colSpan={4} className="empty">Chưa có sự kiện.</td></tr>}</tbody></table></div>
+    </section>
+    <footer>HRB Firewall · Screen streaming and live remote view are not enabled in this build.</footer>
+  </main>;
+}

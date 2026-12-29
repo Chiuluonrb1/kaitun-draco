@@ -5,6 +5,7 @@ import uuid
 from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select
@@ -20,6 +21,13 @@ app = FastAPI(
     title="HRB Firewall Private API",
     version="0.4.0",
     description="Private API with authenticated admin sessions, revocation, lockout, audit events, and server-enforced roles.",
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[item.strip() for item in settings.cors_origins.split(",") if item.strip()],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 bearer = HTTPBearer(auto_error=False)
 

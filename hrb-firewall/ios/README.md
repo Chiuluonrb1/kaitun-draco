@@ -1,11 +1,24 @@
-# iOS client — planned implementation
+# iOS client — SwiftUI / ReplayKit foundation
 
-Target: Swift / SwiftUI.
+An XcodeGen project specification is provided in `project.yml`. Generate an Xcode project on macOS with Xcode and XcodeGen.
 
-Planned modules:
-- ReplayKit Broadcast Upload Extension for user-started screen sharing with visible system UI.
-- Network Extension only where Apple's required entitlement is granted.
-- Scan user-selected files and app-provided data only; iOS sandbox prevents general scanning of other apps' private storage.
-- Keychain-backed device credentials and explicit enrollment/revocation.
+## Implemented source
+- SwiftUI app shell.
+- User-selected file hashing with CryptoKit SHA-256 using security-scoped file access.
+- ReplayKit system broadcast picker and Broadcast Upload Extension entry point.
+- Broadcast extension receives video sample callbacks only after the user explicitly starts a broadcast through iOS; this milestone discards frames and does not upload or persist them.
 
-This directory is a platform specification, not a signed iOS app. Building requires macOS, Xcode, Apple signing, physical-device testing, and any applicable Apple entitlement approvals.
+## Not implemented
+- Remote live view, WebRTC transport, device enrollment integration, or firewall filtering.
+- General scan of other apps' private files. iOS sandbox does not permit that.
+- Network Extension. This requires the relevant Apple entitlement and user authorization.
+- App signing, TestFlight distribution, and physical-device QA.
+
+## Build
+```sh
+brew install xcodegen
+cd hrb-firewall/ios
+xcodegen generate
+xcodebuild -project HRBFirewall.xcodeproj -scheme HRBFirewall -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
+```
+A real release requires macOS/Xcode, Apple signing, physical-device tests, and any required Apple entitlements.

@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     redis_url: str = Field(default="redis://127.0.0.1:6379/0", validation_alias="HRB_REDIS_URL")
     jwt_secret: str = Field(default="", validation_alias="HRB_JWT_SECRET")
     token_ttl_seconds: int = Field(default=900, validation_alias="HRB_TOKEN_TTL_SECONDS")
+    cors_origins: str = Field(default="http://localhost:5173", validation_alias="HRB_CORS_ORIGINS")
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
@@ -22,6 +23,9 @@ class Settings(BaseSettings):
                 raise RuntimeError("SQLite is not supported for production deployments")
             if self.token_ttl_seconds > 1800 or self.token_ttl_seconds < 300:
                 raise RuntimeError("Production access token TTL must be between 300 and 1800 seconds")
+            origins = [item.strip() for item in self.cors_origins.split(",") if item.strip()]
+            if not origins or any(not item.startswith("https://") or item == "*" for item in origins):
+                raise RuntimeError("Production CORS origins must be explicit HTTPS origins")
 
 
 settings = Settings()

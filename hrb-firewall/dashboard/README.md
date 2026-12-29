@@ -1,10 +1,22 @@
-# HRB Firewall dashboard — planned implementation
+# HRB Firewall dashboard
 
-Planned React + TypeScript web dashboard:
-- Multi-admin account management and role-based permissions.
-- Device enrollment, health, scan findings, and firewall event views.
-- Screen-session requests with explicit device-side consent status, expiry, revocation, and audit trail.
-- No admin-only bypass of Android MediaProjection or iOS ReplayKit.
-- MFA, session expiry, and security-event review.
+React + TypeScript dashboard source.
 
-No dashboard bundle is implemented yet.
+## Implemented
+- Admin login and current identity display.
+- Device inventory, device revocation, and one-time enrollment-token creation.
+- Owner-only creation of Super Admin, Security Admin, and Viewer accounts.
+- Audit-event view.
+- Bearer token held only in page memory; no localStorage/sessionStorage persistence.
+
+## Not implemented
+- Live screen viewer/WebRTC. Screen sessions remain unavailable until user-consented capture transport is built and reviewed.
+- MFA setup/recovery UI.
+- HTTPS deployment/reverse proxy and production origin configuration.
+
+## Local development
+```sh
+npm install
+npm run dev
+```
+Set `VITE_HRB_API_URL` to the API origin if it is not `http://127.0.0.1:8000`. Configure `HRB_CORS_ORIGINS` on the server to include the exact dashboard origin. Production origins must use HTTPS.

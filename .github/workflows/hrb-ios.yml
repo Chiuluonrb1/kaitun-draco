@@ -1,0 +1,25 @@
+name: HRB iOS build
+on:
+  push:
+    branches: [feature/hrb-control-center]
+    paths:
+      - "hrb-firewall/ios/**"
+      - ".github/workflows/hrb-ios.yml"
+  pull_request:
+    branches: [feature/hrb-control-center]
+    paths:
+      - "hrb-firewall/ios/**"
+      - ".github/workflows/hrb-ios.yml"
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        run: xcodegen generate --spec hrb-firewall/ios/project.yml --project hrb-firewall/ios
+      - name: Build iOS simulator target
+        run: xcodebuild -project hrb-firewall/ios/HRBFirewall.xcodeproj -scheme HRBFirewall -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
