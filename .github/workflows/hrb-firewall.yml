@@ -25,3 +25,8 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements.txt
       - run: pytest -q
+      - name: Validate private server Docker Compose configuration
+        run: |
+          cp ../../.env.example ../../.env
+          cp .env.example .env
+          docker compose --env-file ../../.env -f ../docker-compose.yml config --quiet
