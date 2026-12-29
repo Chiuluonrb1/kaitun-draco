@@ -122,8 +122,8 @@ def _ensure_local_server(endpoint: str, model: str, timeout: int) -> None:
         )
 
     try:
-        context = int(os.environ.get("KDR_LOCAL_CONTEXT", "2048"))
-        threads = int(os.environ.get("KDR_LOCAL_THREADS", "2"))
+        context = int(os.environ.get("KDR_LOCAL_CONTEXT", "1024"))
+        threads = int(os.environ.get("KDR_LOCAL_THREADS", "1"))
         startup_timeout = int(os.environ.get("KDR_LOCAL_STARTUP_TIMEOUT", "120"))
     except ValueError as exc:
         raise RuntimeError("Cấu hình llama-server phải là số nguyên.") from exc
@@ -145,6 +145,7 @@ def _ensure_local_server(endpoint: str, model: str, timeout: int) -> None:
             str(server_bin), "-m", str(model_path),
             "--alias", model,
             "--host", host, "--port", str(port),
+            "--parallel", "1",
             "-c", str(context), "-t", str(threads),
         ]
         try:
