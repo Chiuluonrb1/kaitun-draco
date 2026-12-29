@@ -1338,6 +1338,35 @@ def install_shell_commands() -> None:
     print("Đã cài /menu, /chat và /lichsu theo đúng vị trí room.py đang chạy. Mở lại Termux hoặc nạp lại shell config.")
 
 
+def _remove_latest_ai_reply(provider: str) -> None:
+    senders = ("GPT", "GPT_LOCAL") if provider == "gpt" else ("GEMINI", "GEMINI_LOCAL")
+    removed = storage.delete_latest_message(senders)
+    load_history()
+    if app is not None:
+        try:
+            app.invalidate()
+        except Exception:
+            pass
+    name = "ChatGPT" if provider == "gpt" else "Gemini"
+    add_message(
+        "SYSTEM",
+        f"Đã xóa câu trả lời {name} mới nhất." if removed
+        else f"Chưa có câu trả lời {name} nào để xóa."
+    )
+
+
+def _clear_all_chat_messages() -> None:
+    removed = storage.clear_history()
+    with messages_lock:
+        messages.clear()
+    if app is not None:
+        try:
+            app.invalidate()
+        except Exception:
+            pass
+    add_message("SYSTEM", f"Đã xóa sạch lịch sử ({removed} tin nhắn).")
+
+
 def handle_command(command: str) -> bool:
     value = command.strip().lower()
     if value in ("/exit", "/quit"):
@@ -1351,10 +1380,27 @@ def handle_command(command: str) -> bool:
     if value == "/chat":
         add_message("SYSTEM", "Đại ca đang ở trong phòng chat rồi.")
         return True
+    if value == "/xoagpt":
+        _remove_latest_ai_reply("gpt")
+        return True
+    if value == "/xoagmn":
+        _remove_latest_ai_reply("gemini")
+        return True
+    if value == "/xoaall":
+        _clear_all_chat_messages()
+        return True
+    if value == "/tiengviet":
+        add_message(
+            "SYSTEM",
+            "Đã bật chuẩn hóa Unicode tiếng Việt (NFC). Nội dung có dấu sẽ được giữ nguyên. "
+            "Nếu bàn phím gửi chữ không dấu hoặc 'ee' thay cho 'ê', ứng dụng không thể tự "
+            "đoán dấu chính xác; hãy chuyển Gboard sang Tiếng Việt hoặc dán đoạn đã gõ có dấu."
+        )
+        return True
     if value == "/help":
         add_message(
             "SYSTEM",
-            "Lệnh: /help, /menu, /chat, /file, /lichsu, /input, /budget, /status, /offline, /github, /keys, /count, /history, /setup, /save, /exit. "
+            "Lệnh: /help, /menu, /chat, /file, /lichsu, /input, /tiengviet, /xoagpt, /xoagmn, /xoaall, /budget, /status, /offline, /github, /keys, /count, /history, /setup, /save, /exit. "
             "Có API key thì dùng ChatGPT/Gemini online; khi thiếu key hoặc mất mạng, tự chuyển sang AI cục bộ "
             "nếu llama-server đang chạy. GitHub chỉ thao tác trên nhánh bridge/kaitun-draco-room."
         )
