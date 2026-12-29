@@ -44,6 +44,7 @@ class DnsVpnService : VpnService() {
         val serverUrl = intent?.getStringExtra(EXTRA_SERVER_URL)
         val deviceCredential = intent?.getStringExtra(EXTRA_DEVICE_CREDENTIAL)
         startAsForeground()
+        startDnsVpn()
         if (!serverUrl.isNullOrBlank() && !deviceCredential.isNullOrBlank()) {
             networkExecutor.execute {
                 val remoteRules = runCatching { HRBApiClient(serverUrl).fetchFirewallRules(deviceCredential) }
@@ -53,11 +54,8 @@ class DnsVpnService : VpnService() {
                         .map { it.trim().trimEnd('.').lowercase() }
                         .filter { it.isNotBlank() && it.length <= 253 && it.contains('.') }
                         .toSet()
-                    startDnsVpn()
                 }
             }
-        } else {
-            startDnsVpn()
         }
         return START_NOT_STICKY
     }
