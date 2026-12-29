@@ -1,0 +1,25 @@
+name: HRB Control Center checks
+
+on:
+  push:
+    branches:
+      - feature/hrb-control-center
+  pull_request:
+    branches:
+      - feature/hrb-control-center
+
+permissions:
+  contents: read
+
+jobs:
+  control-center:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile Control Center
+        run: python -m py_compile termux-control-center/control_center.py
+      - name: Run Control Center tests
+        run: python -m unittest discover -s termux-control-center/tests -v
