@@ -347,6 +347,13 @@ def test_screen_session_requires_device_consent_and_authorized_admin_viewer_tick
         assert security_ticket.status_code == 403  # Not the admin who requested this session.
         assert client.post(f"/v1/screen-sessions/{session_id}/viewer-ticket", headers=owner_headers).status_code == 200
 
+        decline_request = client.post("/v1/screen-sessions", headers=owner_headers, json={"device_id": device_id})
+        assert decline_request.status_code == 201
+        decline_id = decline_request.json()["session_id"]
+        declined = client.post(f"/v1/device/screen-sessions/{decline_id}/end", headers=device_headers)
+        assert declined.status_code == 200
+        assert declined.json()["state"] == "ended"
+
         revoked = client.delete("/v1/device/screen-consents/media-projection-session-01", headers=device_headers)
         assert revoked.status_code == 200
         rows = client.get("/v1/screen-sessions", headers=owner_headers)
