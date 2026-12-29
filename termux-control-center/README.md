@@ -63,3 +63,12 @@ Select menu item 7 in `hrb-center`.
   antivirus engine, or production server. Those components require separate
   implementation, platform permissions/entitlements, and security testing.
 - Screen sharing must be explicitly started and authorized by the device user.
+
+
+## Updating and syncing HRB Firewall on Termux
+
+Run this once in Termux to install the latest Control Center menu:
+```sh
+curl -fsSL https://raw.githubusercontent.com/Chiuluonrb1/kaitun-draco/feature/hrb-control-center/termux-control-center/install.sh | bash
+```
+Then open `hrb-center`, choose `7` (HRB Firewall), then `5` (download/update source). The sync creates `~/hrb-firewall`, extracts only the HRB Firewall subtree from this branch, and preserves local `.env`, database, and virtual-environment files. It does not start background services.
