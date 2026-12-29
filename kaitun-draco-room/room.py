@@ -760,62 +760,89 @@ def _gemini_agrees(review: str) -> bool:
     return first_line.startswith("[ĐỒNG Ý]")
 
 
-def run_group_turn(prompt: str, max_rounds: int = 2) -> None:
-    """GPT drafts; Gemini reviews; GPT revises, for at most two review rounds."""
-    if isinstance(max_rounds, bool) or not isinstance(max_rounds, int) or not 1 <= max_rounds <= 3:
-        raise ValueError("Số vòng phản biện phải từ 1 đến 3.")
+def _extract_file_blocks(answer: str) -> tuple[str, list[tuple[str, str]]]:
+    pattern = re.compile(r"<<FILE:\s*([^>\r\n]+)>>\s*\n(.*?)\n\s*<<END FILE>>", re.DOTALL | re.IGNORECASE)
+    files = []
+    for match in pattern.finditer(str(answer)):
+        name = Path(match.group(1).strip()).name
+        body = match.group(2)
+        if name and name not in (".", "..") and re.fullmatch(r"[A-Za-z0-9._-]{1,100}", name) and len(body.encode("utf-8")) <= 1_000_000:
+            files.append((name, body))
+    return pattern.sub("", str(answer)).strip(), files
 
-    draft, cost = ask_chatgpt()
-    add_message("GPT", draft)
-    add_message("SYSTEM", f"Chi phí ghi nhận ChatGPT: {cost:,.4f}đ.")
 
-    agreed = False
-    for round_number in range(1, max_rounds + 1):
-        review_prompt = (
-            f"YÊU CẦU GỐC CỦA ĐẠI CA:\n{prompt}\n\n"
-            f"CÂU TRẢ LỜI HIỆN TẠI CỦA CHATGPT (vòng {round_number}):\n{draft}\n\n"
-            "Hãy kiểm tra tính đúng đắn, thiếu sót và an toàn. "
-            "Nếu câu trả lời đã đủ đúng và đầy đủ, dòng đầu tiên phải là [ĐỒNG Ý], "
-            "sau đó nêu ngắn gọn lý do. Nếu còn lỗi hoặc thiếu, dòng đầu tiên phải là "
-            "[CẦN SỬA], sau đó liệt kê điểm sai/thiếu và cách sửa cụ thể. "
-            "Không được đánh dấu đồng ý chỉ vì lịch sự."
-        )
-        review, review_cost = _ask_direct_text(
-            "gemini",
-            "Bạn là Gemini, người phản biện độc lập trong Nhóm 2 thằng tay sai. "
-            "Ưu tiên sự thật, chỉ rõ điều chưa chắc chắn; không bịa nguồn.",
-            review_prompt,
-        )
-        add_message("GEMINI", review)
-        add_message("SYSTEM", f"Chi phí ghi nhận Gemini: {review_cost:,.4f}đ.")
-        if _gemini_agrees(review):
-            agreed = True
-            break
+def _save_generated_files(answer: str, creator: str) -> str:
+    visible, files = _extract_file_blocks(answer)
+    if not files:
+        return visible
+    downloads = Path.home() / "storage" / "downloads"
+    target_dir = downloads / "AI-Room" if downloads.exists() and downloads.is_dir() else Path(__file__).resolve().parent / "exports"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    for name, body in files:
+        target = target_dir / name
+        stem, ext = os.path.splitext(name)
+        suffix = 1
+        while target.exists():
+            target = target_dir / f"{stem}_{suffix}{ext}"
+            suffix += 1
+            if suffix > 1000:
+                raise RuntimeError("Không tạo được tên file duy nhất.")
+        fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as stream:
+                stream.write(body)
+                stream.flush()
+                os.fsync(stream.fileno())
+        except Exception:
+            target.unlink(missing_ok=True)
+            raise
+        add_message("FILE_OUT", f"{target.name}\nĐã lưu trên điện thoại: {target}")
+    return visible
 
-        revision_prompt = (
-            f"YÊU CẦU GỐC CỦA ĐẠI CA:\n{prompt}\n\n"
-            f"BẢN TRẢ LỜI HIỆN TẠI:\n{draft}\n\n"
-            f"PHẢN BIỆN CỦA GEMINI:\n{review}\n\n"
-            "Hãy sửa câu trả lời dựa trên phản biện có căn cứ. Không mặc định Gemini luôn đúng; "
-            "nếu phản biện sai, giải thích ngắn gọn. Trả lời Đại ca bằng một bản hoàn chỉnh, "
-            "không chỉ nói về quá trình sửa."
-        )
-        draft, revision_cost = _ask_direct_text(
-            "openai",
-            SYSTEM_PROMPT + " Bạn đang sửa câu trả lời sau phản biện độc lập của Gemini.",
-            revision_prompt,
-        )
-        add_message("GPT", draft)
-        add_message("SYSTEM", f"Chi phí ghi nhận ChatGPT (chỉnh sửa): {revision_cost:,.4f}đ.")
 
-    if agreed:
-        add_message("SYSTEM", f"ChatGPT và Gemini đã thống nhất sau tối đa {round_number} vòng kiểm tra.")
-    else:
-        add_message(
-            "SYSTEM",
-            f"Hai AI chưa xác nhận thống nhất sau {max_rounds} vòng. "
-            "ChatGPT đã đưa bản chỉnh sửa mới nhất; cần kiểm chứng thêm, không coi là kết luận chắc chắn."
-        )
+def _review_one_answer(reviewer: str, author: str, prompt: str, answer: str) -> str:
+    review_prompt = (
+        f"YÊU CẦU GỐC:\n{prompt}\n\nCÂU TRẢ LỜI CỦA {author}:\n{answer}\n\n"
+        "Kiểm tra độc lập tính đúng, đủ và an toàn. Nếu đúng, dòng đầu là [ĐỒNG Ý]. "
+        "Nếu sai/thiếu, dòng đầu là [CẦN SỬA], nêu rõ lỗi và cách sửa. Không bịa lỗi."
+    )
+    system = f"Bạn là {reviewer}, người kiểm tra độc lập. Không mặc định AI kia đúng."
+    text, _ = _ask_direct_text("openai" if reviewer == "GPT" else "gemini", system, review_prompt)
+    return text
+
+
+def _review_and_revise(reviewer: str, author: str, prompt: str, answer: str) -> str:
+    review = _review_one_answer(reviewer, author, prompt, answer)
+    if review.strip().upper().startswith("[ĐỒNG Ý]"):
+        return answer
+    add_message(reviewer, f"Phản biện câu trả lời của {author}:\n{review}")
+    revised, _ = _ask_direct_text(
+        "openai" if author == "GPT" else "gemini",
+        SYSTEM_PROMPT,
+        f"YÊU CẦU:\n{prompt}\n\nBẢN CỦA BẠN:\n{answer}\n\nPHẢN BIỆN:\n{review}\n\n"
+        "Tự kiểm chứng phản biện, sửa điểm sai có căn cứ và trả bản hoàn chỉnh. "
+        "Nếu xuất tệp, dùng <<FILE: ten.ext>> ... <<END FILE>>.",
+    )
+    revised = _save_generated_files(revised, author)
+    add_message(author, revised or "(Đã cập nhật tệp ở mục bên dưới.)")
+    final_review = _review_one_answer(reviewer, author, prompt, revised)
+    if not final_review.strip().upper().startswith("[ĐỒNG Ý]"):
+        add_message(reviewer, f"Vẫn còn điểm chưa thống nhất về câu trả lời của {author}:\n{final_review}")
+    return revised
+
+
+def run_group_turn(prompt: str, max_rounds: int = 1) -> None:
+    """Both AIs answer independently, then cross-check and challenge only errors."""
+    if max_rounds != 1:
+        raise ValueError("Quy trình kiểm tra chéo hiện giới hạn một vòng sửa.")
+    gpt_raw, _ = ask_chatgpt()
+    gemini_raw, _ = ask_gemini()
+    gpt_answer = _save_generated_files(gpt_raw, "GPT")
+    gemini_answer = _save_generated_files(gemini_raw, "GEMINI")
+    add_message("GPT", gpt_answer or "(ChatGPT đã xuất tệp ở mục bên dưới.)")
+    add_message("GEMINI", gemini_answer or "(Gemini đã xuất tệp ở mục bên dưới.)")
+    _review_and_revise("GEMINI", "GPT", prompt, gpt_answer or gpt_raw)
+    _review_and_revise("GPT", "GEMINI", prompt, gemini_answer or gemini_raw)
 
 
 def _ask_agent_with_fallback(ask_ai, provider: str, sender: str) -> None:
