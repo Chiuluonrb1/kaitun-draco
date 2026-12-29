@@ -27,4 +27,4 @@ Target: Kotlin, Android 11+ (minSdk 30), compile SDK 35.
 - Android may deny access to some installed APK paths; those appear as partial results.
 - MediaProjection requires a fresh OS consent and a visible foreground notification. Stopping/revoking the session ends capture; it is not silently restarted.
 
-Build in Android Studio with JDK 17 and Android SDK Platform 35.
+Build in Android Studio with JDK 17 and Android SDK Platform 35. GitHub Actions uploads an unsigned debug APK as the `hrb-firewall-android-debug` artifact after tests pass; it is for development only, not a signed release.
