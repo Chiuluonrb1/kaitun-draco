@@ -27,7 +27,8 @@ printf 'Model nhe Qwen3 0.6B Q4_K_M, dung luong khoang 484 MB.\n'
 printf 'Tat ca suy luan offline chay tren may, khong goi API tinh phi.\n\n'
 
 pkg update -y
-pkg install -y git cmake clang make libandroid-spawn curl
+pkg install -y git cmake clang make libandroid-spawn curl coreutils
+command -v sha256sum >/dev/null 2>&1 || fail "Thieu sha256sum; khong the xac minh model."
 
 if [ ! -d "$LLAMA_DIR/.git" ]; then
     git clone --depth 1 https://github.com/ggml-org/llama.cpp "$LLAMA_DIR"
@@ -46,10 +47,16 @@ cmake --build "$BUILD_DIR" --target llama-server -j2
 [ -x "$SERVER_BIN" ] || fail "Khong tim thay llama-server sau khi build: $SERVER_BIN"
 
 mkdir -p "$MODEL_DIR"
+tmp=""
+cleanup_download() {
+    [ -z "$tmp" ] || rm -f "$tmp"
+}
+trap cleanup_download EXIT
+
 if [ ! -f "$MODEL_PATH" ] || ! printf '%s  %s\n' "$MODEL_SHA256" "$MODEL_PATH" | sha256sum -c - >/dev/null 2>&1; then
     tmp="$MODEL_PATH.download"
     rm -f "$tmp"
-    curl -fL --retry 3 --retry-delay 2 "$MODEL_URL" -o "$tmp"
+    curl --fail --location --retry 3 --retry-delay 2 --output "$tmp" "$MODEL_URL"
     size="$(wc -c < "$tmp")"
     [ "$size" -ge 400000000 ] && [ "$size" -le 600000000 ] || {
         rm -f "$tmp"
@@ -60,6 +67,7 @@ if [ ! -f "$MODEL_PATH" ] || ! printf '%s  %s\n' "$MODEL_SHA256" "$MODEL_PATH" |
         fail "SHA256 khong khop; da huy file tai ve."
     }
     mv "$tmp" "$MODEL_PATH"
+    tmp=""
 fi
 
 printf '\nCAI DAT HOAN TAT.\n'
