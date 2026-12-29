@@ -63,7 +63,7 @@ openssl rand -hex 32
 # PostgreSQL password (32 random bytes)
 openssl rand -hex 32
 ```
-Put the JWT and MFA encryption keys in `hrb-firewall/server/.env`; put the PostgreSQL password in the repository-root `.env`. Production startup rejects placeholder keys, reused JWT/encryption keys, and short database passwords. Never commit real secrets.
+Put the JWT and MFA encryption keys in `hrb-firewall/server/.env`; put the PostgreSQL password and `HRB_ENV=production` in the repository-root `.env`. Set `HRB_CORS_ORIGINS` in the server `.env` to the exact HTTPS dashboard origin. Production startup rejects placeholder keys, reused JWT/encryption keys, and short database passwords. Never commit real secrets.
 
 Create the first Owner from a trusted local shell:
 ```sh
