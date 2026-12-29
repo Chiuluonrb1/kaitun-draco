@@ -1364,7 +1364,7 @@ def _clear_all_chat_messages() -> None:
             app.invalidate()
         except Exception:
             pass
-    add_message("SYSTEM", f"Đã xóa sạch lịch sử ({removed} tin nhắn).")
+    # Keep the transcript truly empty; do not append a confirmation row.
 
 
 def handle_command(command: str) -> bool:
