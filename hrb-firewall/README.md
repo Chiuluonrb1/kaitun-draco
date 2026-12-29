@@ -17,7 +17,7 @@
 - FastAPI health, admin login/logout, server-enforced RBAC, TOTP MFA setup/confirm/disable, session revocation, admin lifecycle, and audit event listing.
 - One-time device enrollment, device credentials, heartbeat, revocation, authenticated Deep Scan result ingestion, and scan history.
 - PostgreSQL schema, SQLAlchemy models, Docker Compose with localhost-only API port and private database network.
-- Screen-session control plane is implemented: device OS-consent registration, admin requests, device-side accept/revoke, short-lived one-use signaling tickets, and owner-only viewer authorization. WebSocket signaling relays SDP/ICE messages only; actual WebRTC media clients are not connected yet.
+- Screen-session control plane is implemented at the API layer: short-lived device consent records, admin requests, device request listing/accept/revoke, and single-use signaling tickets. Owner can view any active session; Super Admin/Security Admin can obtain a viewer ticket only for a session they requested. The Android/iOS clients do not yet register OS consent or accept requests through this API, and WebRTC media clients are not connected.
 
 ### Android
 - Kotlin app source and CI build.

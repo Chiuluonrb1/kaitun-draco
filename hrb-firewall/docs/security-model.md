@@ -1,9 +1,9 @@
 # HRB Firewall security model
 
 ## Admin roles
-- Owner: only role allowed to manage admin identities and role assignments; only Owner can receive a screen-viewer signaling ticket.
+- Owner: only role allowed to manage admin identities and role assignments; may receive viewer tickets for any active, consented session.
 - Super Admin: device enrollment and broad operational administration; cannot supersede Owner.
-- Security Admin: security configuration, security events, and screen-session requests.
+- Security Admin: security configuration, security events, and screen-session requests; may view only sessions that the same admin requested.
 - Viewer: read-only access to permitted status and audit data.
 - Device User: controls local device permissions and must accept each screen-session request on the device.
 
@@ -23,11 +23,11 @@
 1. The device user starts capture through the operating system's MediaProjection (Android) or ReplayKit (iOS) UI.
 2. The device client registers a short-lived consent reference only after that OS grant. The user must separately accept each requested session on-device.
 3. An authorized admin may request a session. The server checks device status and current consent before creating a pending request.
-4. Device acceptance activates the session. Device and Owner receive short-lived, single-use signaling tickets; only Owner can receive the viewer ticket.
+4. Device acceptance activates the session. Device and authorized admin receive short-lived, single-use signaling tickets. Owner may view any active session; a Super Admin or Security Admin may view only a session they personally requested.
 5. WebSocket signaling relays SDP/ICE messages only. The relay registry is in-memory and therefore requires one server process; horizontal scaling needs a reviewed shared relay such as Redis Pub/Sub. The current repository does not yet include a connected WebRTC media client, so this control plane does not itself provide a live video stream.
 6. Device stop, OS revocation, consent expiry, or disconnect ends the session. Stream media must be end-to-end encrypted and must not be stored by default.
 
-The server cannot independently attest that an OS permission dialog was displayed. Production must add platform-specific attestation/replay protection and test revocation behavior before enabling live media.
+The API exposes a device-only pending-request list so an enrolled device can display requests before the user accepts. The current mobile clients do not yet connect their OS consent callbacks and in-app accept UI to this API. The server cannot independently attest that an OS permission dialog was displayed. Production must add platform-specific attestation/replay protection and test revocation behavior before enabling live media.
 
 ## Data minimization
 Collect only device identifiers, platform/app version, security events, scan summaries, and necessary audit metadata. Do not collect personal files or screen media unless the user explicitly starts the relevant feature. Avoid HTTPS interception and do not claim whole-device inspection.
