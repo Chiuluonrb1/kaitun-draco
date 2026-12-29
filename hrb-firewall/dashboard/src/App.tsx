@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import { API_BASE, api, Admin, Device, AuditEvent, ScanRecord } from "./api";
+import { API_BASE, api, Admin, Device, AuditEvent, ScanRecord, ScreenSession } from "./api";
 
 type Identity = { id: string; email: string; role: string; mfa_enabled: boolean };
 type LoginResponse = { access_token: string; token_type: string; expires_in: string };
@@ -19,6 +19,7 @@ export default function App() {
   const [admins, setAdmins] = useState<Admin[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
   const [audit, setAudit] = useState<AuditEvent[]>([]);
+  const [screenSessions, setScreenSessions] = useState<ScreenSession[]>([]);
   const [scanDevice, setScanDevice] = useState<string | null>(null);
   const [scanRows, setScanRows] = useState<ScanRecord[]>([]);
   const [newAdminEmail, setNewAdminEmail] = useState("");
@@ -29,12 +30,14 @@ export default function App() {
   const [busy, setBusy] = useState(false);
 
   const refresh = useCallback(async (auth: string) => {
-    const [deviceRows, auditRows] = await Promise.all([
+    const [deviceRows, auditRows, sessionRows] = await Promise.all([
       api<Device[]>("/v1/devices", auth),
-      api<AuditEvent[]>("/v1/audit?limit=50", auth)
+      api<AuditEvent[]>("/v1/audit?limit=50", auth),
+      api<ScreenSession[]>("/v1/screen-sessions", auth)
     ]);
     setDevices(deviceRows);
     setAudit(auditRows);
+    setScreenSessions(sessionRows);
     try {
       setAdmins(await api<Admin[]>("/v1/admins", auth));
     } catch {
@@ -76,7 +79,7 @@ export default function App() {
 
   async function handleLogout() {
     if (token) await api("/v1/auth/logout", token, { method: "POST" }).catch(() => undefined);
-    setToken(null); setIdentity(null); setAdmins([]); setDevices([]); setAudit([]); setInvite(null);
+    setToken(null); setIdentity(null); setAdmins([]); setDevices([]); setAudit([]); setScreenSessions([]); setInvite(null);
   }
 
   async function createInvite() {
@@ -195,7 +198,7 @@ export default function App() {
       <article><span>Thiết bị</span><strong>{devices.length}</strong></article>
       <article><span>Quản trị viên hiển thị</span><strong>{admins.length || "—"}</strong></article>
       <article><span>Sự kiện nhật ký</span><strong>{audit.length}</strong></article>
-      <article><span>Phiên màn hình</span><strong>Chưa bật</strong></article>
+      <article><span>Phiên màn hình đang hoạt động</span><strong>{screenSessions.filter(item => item.state === "active").length}</strong></article>
     </section>
 
 
@@ -237,6 +240,15 @@ export default function App() {
       </form>
       <div className="table-wrap"><table><thead><tr><th>Email</th><th>Vai trò</th><th>Trạng thái</th><th>MFA</th><th></th></tr></thead><tbody>{admins.map(item => <tr key={item.id}><td>{item.email}</td><td>{item.role}</td><td>{item.active}</td><td>{item.mfa_enabled}</td><td>{item.mfa_enabled === "true" && item.id !== identity.id && <button className="danger" onClick={() => resetAdminMfa(item.id)}>Reset MFA</button>}</td></tr>)}</tbody></table></div>
     </section>}
+
+
+    <section className="panel">
+      <div className="panel-head"><div><h2>Phiên chia sẻ màn hình</h2><p>Trạng thái consent và phiên; live video/WebRTC chưa được kết nối.</p></div><button className="secondary" onClick={() => refresh(token)}>Làm mới</button></div>
+      <div className="table-wrap"><table><thead><tr><th>Thiết bị</th><th>Trạng thái</th><th>Yêu cầu lúc</th><th>Bắt đầu</th><th>Kết thúc</th></tr></thead><tbody>
+        {screenSessions.map(item => <tr key={item.session_id}><td>{item.device_name}</td><td>{item.state}</td><td>{new Date(item.created_at).toLocaleString()}</td><td>{item.started_at ? new Date(item.started_at).toLocaleString() : "—"}</td><td>{item.ended_at ? new Date(item.ended_at).toLocaleString() : "—"}</td></tr>)}
+        {screenSessions.length === 0 && <tr><td colSpan={5} className="empty">Chưa có phiên.</td></tr>}
+      </tbody></table></div>
+    </section>
 
     <section className="panel">
       <div className="panel-head"><div><h2>Nhật ký bảo mật</h2><p>Sự kiện quản trị và đăng ký thiết bị.</p></div></div>

@@ -31,3 +31,8 @@ export type ScanRecord = {
   summary: { scanned: number; high_risk: number; medium_risk: number; partial: number };
   completed_at: string; received_at: string;
 };
+
+export type ScreenSession = {
+  session_id: string; device_id: string; device_name: string; state: string;
+  created_at: string; started_at: string; ended_at: string;
+};
