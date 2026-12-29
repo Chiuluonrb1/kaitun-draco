@@ -134,8 +134,8 @@ class MainActivity : Activity() {
                 .map { it.trim().trimEnd('.').lowercase() }
                 .filter { it.isNotBlank() }
         )
-        if (pendingBlockedDomains.isEmpty()) {
-            status.text = "Nhập ít nhất một tên miền cần chặn trước khi bật DNS Firewall."
+        if (pendingBlockedDomains.isEmpty() && tokenStore.read() == null) {
+            status.text = "Nhập ít nhất một tên miền hoặc đăng ký thiết bị để tải luật từ HRB Server."
             return
         }
         val permissionIntent = VpnService.prepare(this)
