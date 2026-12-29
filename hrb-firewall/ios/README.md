@@ -25,3 +25,8 @@ xcodegen generate
 xcodebuild -project HRBFirewall.xcodeproj -scheme HRBFirewall -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
 ```
 A real release requires macOS/Xcode, Apple signing, physical-device tests, and any required Apple entitlements.
+
+
+## Current build boundary
+
+The Xcode project and ReplayKit broadcast extension are build scaffolding. ReplayKit requires explicit user initiation and this revision intentionally discards captured video frames; no live stream reaches an administrator yet. The iOS file scanner hashes only files selected through the system document picker and does not inspect other apps or provide a malware verdict. A production Network Extension firewall still depends on Apple's entitlement and provisioning approval.

@@ -22,3 +22,10 @@ npm run dev
 Set `VITE_HRB_API_URL` to the API origin if it is not `http://127.0.0.1:8000`. Configure `HRB_CORS_ORIGINS` on the server to include the exact dashboard origin. Production origins must use HTTPS.
 
 For a production build, copy `.env.example` to `.env` and set `VITE_HRB_API_URL` to the HTTPS API origin before running `npm run build`. GitHub Actions uploads the compiled `dist/` directory as `hrb-firewall-dashboard-dist` for 14 days; it is a static frontend bundle, not a hosted service.
+
+
+## DNS Firewall rules panel
+
+The dashboard reads and manages the server-side DNS domain rules through the authenticated `/v1/firewall/rules` API. Owner, Super Admin, and Security Admin can create, enable/disable, and delete rules; Viewer can read them. Devices fetch the active list from `/v1/device/firewall/rules` when Android DNS Firewall starts. This is a DNS domain list, not a universal packet firewall: DNS-over-HTTPS/TLS and direct-IP traffic may bypass it, and rule changes are not pushed live to already-running devices.
+
+For deployment, set `VITE_HRB_API_URL` to the exact HTTPS API origin before building. The localhost default is for development only.
