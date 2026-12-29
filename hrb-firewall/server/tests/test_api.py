@@ -5,7 +5,7 @@ import hashlib
 import hmac
 import struct
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
@@ -274,5 +274,65 @@ def test_mfa_enrollment_encrypts_secret_and_enforces_login():
         assert client.post("/v1/auth/login", json={
             "email": "test@example.com", "password": "A-long-unique-passphrase-42"
         }).status_code == 200
+    finally:
+        cleanup(engine, path, old)
+
+
+def test_screen_session_requires_device_consent_and_owner_only_viewer_ticket():
+    client, owner_token, engine, path, old = make_client(role="owner")
+    try:
+        owner_headers = {"Authorization": "Bearer " + owner_token}
+        invite = client.post("/v1/devices/enrollment-tokens", headers=owner_headers, json={}).json()["enrollment_token"]
+        enrolled = client.post("/v1/devices/enroll", json={
+            "enrollment_token": invite,
+            "display_name": "Screen test phone",
+            "platform": "android"
+        }).json()
+        device_headers = {"Authorization": "Bearer " + enrolled["device_credential"]}
+        device_id = enrolled["device_id"]
+
+        no_consent = client.post("/v1/screen-sessions", headers=owner_headers, json={"device_id": device_id})
+        assert no_consent.status_code == 409
+
+        consent = client.post("/v1/device/screen-consents", headers=device_headers, json={
+            "platform_session_ref": "media-projection-session-01",
+            "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
+        })
+        assert consent.status_code == 201
+
+        created = client.post("/v1/screen-sessions", headers=owner_headers, json={"device_id": device_id})
+        assert created.status_code == 201
+        session_id = created.json()["session_id"]
+        assert created.json()["state"] == "requested"
+
+        accepted = client.post(f"/v1/device/screen-sessions/{session_id}/accept", headers=device_headers)
+        assert accepted.status_code == 200
+        assert accepted.json()["state"] == "active"
+
+        viewer_ticket = client.post(f"/v1/screen-sessions/{session_id}/viewer-ticket", headers=owner_headers)
+        device_ticket = client.post(f"/v1/screen-sessions/{session_id}/device-ticket", headers=device_headers)
+        assert viewer_ticket.status_code == 200
+        assert device_ticket.status_code == 200
+        assert viewer_ticket.json()["ticket"] != device_ticket.json()["ticket"]
+
+        created_viewer = client.post("/v1/admins", headers=owner_headers, json={
+            "email": "readonly@example.com",
+            "password": "Read-only-admin-password-52",
+            "role": "viewer"
+        })
+        assert created_viewer.status_code == 201
+        viewer_login = client.post("/v1/auth/login", json={
+            "email": "readonly@example.com",
+            "password": "Read-only-admin-password-52"
+        })
+        viewer_headers = {"Authorization": "Bearer " + viewer_login.json()["access_token"]}
+        denied = client.post(f"/v1/screen-sessions/{session_id}/viewer-ticket", headers=viewer_headers)
+        assert denied.status_code == 403
+
+        revoked = client.delete("/v1/device/screen-consents/media-projection-session-01", headers=device_headers)
+        assert revoked.status_code == 200
+        rows = client.get("/v1/screen-sessions", headers=owner_headers)
+        assert rows.status_code == 200
+        assert rows.json()[0]["state"] == "revoked"
     finally:
         cleanup(engine, path, old)

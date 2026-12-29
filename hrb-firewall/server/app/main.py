@@ -1,11 +1,13 @@
 from datetime import datetime, timedelta, timezone
+import asyncio
+import json
 from hashlib import sha256
 import secrets
 import uuid
 from typing import Literal
 from urllib.parse import quote
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field
@@ -14,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import current_admin, current_device, get_db, require_roles
 from app.config import settings
-from app.database import Admin, AdminSession, AuditEvent, Device, EnrollmentToken, LoginAttempt, ScanResult, init_db
+from app.database import Admin, AdminSession, AuditEvent, Device, EnrollmentToken, LoginAttempt, ScanResult, ScreenConsent, ScreenSession, ScreenTicket, init_db
 from app.policy import Role
 from app.security import decrypt_mfa_secret, encrypt_mfa_secret, generate_totp_secret, hash_password, issue_access_token, verify_access_token, verify_password, verify_totp
 
@@ -85,6 +87,15 @@ class ScanSubmission(BaseModel):
     definition_version: str = Field(default="local-heuristics", max_length=40)
     completed_at: datetime
     findings: list[ScanFindingPayload] = Field(max_length=5000)
+
+
+class ScreenConsentRequest(BaseModel):
+    platform_session_ref: str = Field(min_length=12, max_length=128)
+    expires_at: datetime
+
+
+class ScreenSessionRequest(BaseModel):
+    device_id: str = Field(min_length=36, max_length=36)
 
 
 @app.on_event("startup")
@@ -423,14 +434,360 @@ def device_heartbeat(
     db.commit()
     return {"device_id": device.id, "status": "connected", "server_time": device.last_seen_at.isoformat()}
 
-@app.post("/v1/screen-sessions", tags=["screen"])
-def create_screen_session(
-    admin: Admin = Depends(require_roles(Role.OWNER, Role.SUPER_ADMIN, Role.SECURITY_ADMIN)),
-) -> None:
-    raise HTTPException(
-        status_code=501,
-        detail="Screen sessions remain disabled until device-side OS consent, device attestation, encrypted signaling, and audit enforcement are integrated.",
+
+screen_connections: dict[str, dict[str, WebSocket]] = {}
+screen_connections_lock = asyncio.Lock()
+
+
+def _active_screen_consent(db: Session, device_id: str, now: datetime) -> ScreenConsent | None:
+    return db.scalar(
+        select(ScreenConsent)
+        .where(
+            ScreenConsent.device_id == device_id,
+            ScreenConsent.revoked_at.is_(None),
+            ScreenConsent.expires_at > now,
+        )
+        .order_by(ScreenConsent.consented_at.desc())
     )
+
+
+async def _terminate_screen_connections(session_id: str, reason: str) -> None:
+    async with screen_connections_lock:
+        peers = screen_connections.pop(session_id, {})
+    for peer in peers.values():
+        try:
+            await peer.send_json({"type": "end", "reason": reason})
+            await peer.close(code=1000)
+        except Exception:
+            pass
+
+
+@app.post("/v1/device/screen-consents", status_code=201, tags=["screen"])
+def register_screen_consent(
+    request: ScreenConsentRequest,
+    device: Device = Depends(current_device),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    now = datetime.now(timezone.utc)
+    expiry = request.expires_at
+    if expiry.tzinfo is None or expiry <= now or expiry > now + timedelta(minutes=15):
+        raise HTTPException(status_code=422, detail="Screen consent expiry must be within the next 15 minutes and include a timezone")
+    existing = db.scalar(select(ScreenConsent).where(
+        ScreenConsent.device_id == device.id,
+        ScreenConsent.platform_session_ref == request.platform_session_ref
+    ))
+    if existing is not None:
+        raise HTTPException(status_code=409, detail="This platform consent reference was already used")
+    active_consents = db.scalars(select(ScreenConsent).where(
+        ScreenConsent.device_id == device.id,
+        ScreenConsent.revoked_at.is_(None)
+    )).all()
+    for consent in active_consents:
+        consent.revoked_at = now
+    consent = ScreenConsent(
+        id=str(uuid.uuid4()),
+        device_id=device.id,
+        platform_session_ref=request.platform_session_ref,
+        consented_at=now,
+        expires_at=expiry,
+    )
+    db.add(consent)
+    db.add(AuditEvent(event_type="device.screen_consent_started", outcome="success", details={"device_id": device.id, "consent_id": consent.id}))
+    db.commit()
+    return {"consent_id": consent.id, "status": "consent_registered", "expires_at": expiry.isoformat()}
+
+
+@app.delete("/v1/device/screen-consents/{platform_session_ref}", tags=["screen"])
+async def revoke_screen_consent(
+    platform_session_ref: str,
+    device: Device = Depends(current_device),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    consent = db.scalar(select(ScreenConsent).where(
+        ScreenConsent.device_id == device.id,
+        ScreenConsent.platform_session_ref == platform_session_ref
+    ))
+    if consent is None:
+        raise HTTPException(status_code=404, detail="Screen consent not found")
+    now = datetime.now(timezone.utc)
+    consent.revoked_at = now
+    sessions = db.scalars(select(ScreenSession).where(
+        ScreenSession.consent_id == consent.id,
+        ScreenSession.state.in_(["requested", "active"])
+    )).all()
+    for item in sessions:
+        item.state = "revoked"
+        item.ended_at = now
+    db.add(AuditEvent(event_type="device.screen_consent_revoked", outcome="success", details={"device_id": device.id, "consent_id": consent.id}))
+    db.commit()
+    for item in sessions:
+        await _terminate_screen_connections(item.id, "device_consent_revoked")
+    return {"status": "consent_revoked"}
+
+
+@app.post("/v1/screen-sessions", status_code=201, tags=["screen"])
+def create_screen_session(
+    request: ScreenSessionRequest,
+    admin: Admin = Depends(require_roles(Role.OWNER, Role.SUPER_ADMIN, Role.SECURITY_ADMIN)),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    device = db.get(Device, request.device_id)
+    if device is None or device.revoked_at is not None:
+        raise HTTPException(status_code=404, detail="Active device not found")
+    now = datetime.now(timezone.utc)
+    consent = _active_screen_consent(db, device.id, now)
+    if consent is None:
+        raise HTTPException(status_code=409, detail="Device has no active user-approved OS screen-capture consent")
+    session = ScreenSession(
+        id=str(uuid.uuid4()),
+        device_id=device.id,
+        admin_id=admin.id,
+        consent_id=consent.id,
+        state="requested",
+    )
+    db.add(session)
+    db.add(AuditEvent(actor_admin_id=admin.id, event_type="screen.session_requested", outcome="success", details={"session_id": session.id, "device_id": device.id}))
+    db.commit()
+    return {"session_id": session.id, "state": session.state, "device_id": device.id, "consent_expires_at": consent.expires_at.isoformat()}
+
+
+@app.post("/v1/device/screen-sessions/{session_id}/accept", tags=["screen"])
+def accept_screen_session(
+    session_id: str,
+    device: Device = Depends(current_device),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    session = db.get(ScreenSession, session_id)
+    if session is None or session.device_id != device.id:
+        raise HTTPException(status_code=404, detail="Screen session not found for this device")
+    if session.state != "requested":
+        raise HTTPException(status_code=409, detail="Screen session is not awaiting device approval")
+    consent = db.get(ScreenConsent, session.consent_id)
+    now = datetime.now(timezone.utc)
+    if consent is None or consent.revoked_at is not None or consent.expires_at.replace(tzinfo=timezone.utc) <= now:
+        session.state = "revoked"
+        session.ended_at = now
+        db.commit()
+        raise HTTPException(status_code=409, detail="Device screen consent has expired or been revoked")
+    session.state = "active"
+    session.started_at = now
+    db.add(AuditEvent(event_type="device.screen_session_accepted", outcome="success", details={"session_id": session.id, "device_id": device.id}))
+    db.commit()
+    return {"session_id": session.id, "state": session.state}
+
+
+@app.post("/v1/device/screen-sessions/{session_id}/end", tags=["screen"])
+async def device_end_screen_session(
+    session_id: str,
+    device: Device = Depends(current_device),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    session = db.get(ScreenSession, session_id)
+    if session is None or session.device_id != device.id:
+        raise HTTPException(status_code=404, detail="Screen session not found for this device")
+    if session.state in {"requested", "active"}:
+        session.state = "ended"
+        session.ended_at = datetime.now(timezone.utc)
+        db.add(AuditEvent(event_type="device.screen_session_ended", outcome="success", details={"session_id": session.id}))
+        db.commit()
+        await _terminate_screen_connections(session.id, "device_ended")
+    return {"session_id": session.id, "state": session.state}
+
+
+@app.post("/v1/screen-sessions/{session_id}/end", tags=["screen"])
+async def admin_end_screen_session(
+    session_id: str,
+    admin: Admin = Depends(require_roles(Role.OWNER, Role.SUPER_ADMIN, Role.SECURITY_ADMIN)),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    session = db.get(ScreenSession, session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Screen session not found")
+    if admin.role != Role.OWNER and session.admin_id != admin.id:
+        raise HTTPException(status_code=403, detail="Only the requesting admin or Owner can end this session")
+    if session.state in {"requested", "active"}:
+        session.state = "ended"
+        session.ended_at = datetime.now(timezone.utc)
+        db.add(AuditEvent(actor_admin_id=admin.id, event_type="screen.session_ended", outcome="success", details={"session_id": session.id}))
+        db.commit()
+        await _terminate_screen_connections(session.id, "admin_ended")
+    return {"session_id": session.id, "state": session.state}
+
+
+@app.post("/v1/screen-sessions/{session_id}/viewer-ticket", tags=["screen"])
+def create_viewer_ticket(
+    session_id: str,
+    owner: Admin = Depends(require_roles(Role.OWNER)),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    session = db.get(ScreenSession, session_id)
+    if session is None or session.state != "active":
+        raise HTTPException(status_code=409, detail="Screen session is not active")
+    consent = db.get(ScreenConsent, session.consent_id)
+    now = datetime.now(timezone.utc)
+    if consent is None or consent.revoked_at is not None or consent.expires_at.replace(tzinfo=timezone.utc) <= now:
+        raise HTTPException(status_code=409, detail="Device consent is no longer active")
+    raw = secrets.token_urlsafe(32)
+    ticket = ScreenTicket(
+        id=str(uuid.uuid4()), session_id=session.id, audience="viewer",
+        admin_id=owner.id, token_digest=sha256(raw.encode()).hexdigest(),
+        expires_at=now + timedelta(seconds=30)
+    )
+    db.add(ticket)
+    db.commit()
+    return {"ticket": raw, "expires_in": "30"}
+
+
+@app.post("/v1/screen-sessions/{session_id}/device-ticket", tags=["screen"])
+def create_device_ticket(
+    session_id: str,
+    device: Device = Depends(current_device),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    session = db.get(ScreenSession, session_id)
+    if session is None or session.device_id != device.id or session.state != "active":
+        raise HTTPException(status_code=409, detail="No active screen session for this device")
+    consent = db.get(ScreenConsent, session.consent_id)
+    now = datetime.now(timezone.utc)
+    if consent is None or consent.revoked_at is not None or consent.expires_at.replace(tzinfo=timezone.utc) <= now:
+        raise HTTPException(status_code=409, detail="Device consent is no longer active")
+    raw = secrets.token_urlsafe(32)
+    ticket = ScreenTicket(
+        id=str(uuid.uuid4()), session_id=session.id, audience="device",
+        device_id=device.id, token_digest=sha256(raw.encode()).hexdigest(),
+        expires_at=now + timedelta(seconds=30)
+    )
+    db.add(ticket)
+    db.commit()
+    return {"ticket": raw, "expires_in": "30"}
+
+
+@app.get("/v1/screen-sessions", tags=["screen"])
+def list_screen_sessions(
+    admin: Admin = Depends(require_roles(Role.OWNER, Role.SUPER_ADMIN, Role.SECURITY_ADMIN, Role.VIEWER)),
+    db: Session = Depends(get_db),
+) -> list[dict[str, str]]:
+    sessions = db.scalars(select(ScreenSession).order_by(ScreenSession.created_at.desc()).limit(100)).all()
+    output = []
+    for item in sessions:
+        device = db.get(Device, item.device_id)
+        output.append({
+            "session_id": item.id,
+            "device_id": item.device_id,
+            "device_name": device.display_name if device else "Unknown",
+            "state": item.state,
+            "created_at": item.created_at.isoformat(),
+            "started_at": item.started_at.isoformat() if item.started_at else "",
+            "ended_at": item.ended_at.isoformat() if item.ended_at else "",
+        })
+    return output
+
+
+@app.websocket("/v1/ws/screen/{session_id}")
+async def screen_signaling(
+    websocket: WebSocket,
+    session_id: str,
+    ticket: str,
+    db: Session = Depends(get_db),
+):
+    role = ""
+    digest = sha256(ticket.encode()).hexdigest()
+    ticket_row = db.scalar(select(ScreenTicket).where(ScreenTicket.token_digest == digest))
+    session = db.get(ScreenSession, session_id)
+    now = datetime.now(timezone.utc)
+    if ticket_row is None or ticket_row.session_id != session_id or ticket_row.used_at is not None or ticket_row.expires_at.replace(tzinfo=timezone.utc) <= now:
+        await websocket.close(code=4401)
+        return
+    if session is None or session.state != "active":
+        await websocket.close(code=4409)
+        return
+    consent = db.get(ScreenConsent, session.consent_id)
+    if consent is None or consent.revoked_at is not None or consent.expires_at.replace(tzinfo=timezone.utc) <= now:
+        await websocket.close(code=4403)
+        return
+    role = ticket_row.audience
+    if role == "viewer":
+        admin = db.get(Admin, ticket_row.admin_id) if ticket_row.admin_id else None
+        if admin is None or not admin.active or admin.role != Role.OWNER:
+            await websocket.close(code=4403)
+            return
+    elif role == "device":
+        device = db.get(Device, ticket_row.device_id) if ticket_row.device_id else None
+        if device is None or device.id != session.device_id or device.revoked_at is not None:
+            await websocket.close(code=4403)
+            return
+    else:
+        await websocket.close(code=4403)
+        return
+    ticket_row.used_at = now
+    db.commit()
+
+    await websocket.accept()
+    other_role = "device" if role == "viewer" else "viewer"
+    async with screen_connections_lock:
+        peers = screen_connections.setdefault(session_id, {})
+        if role in peers:
+            await websocket.close(code=4409)
+            return
+        peers[role] = websocket
+        other = peers.get(other_role)
+    await websocket.send_json({"type": "ready", "role": role})
+    if other is not None:
+        try:
+            await other.send_json({"type": "peer_ready"})
+            await websocket.send_json({"type": "peer_ready"})
+        except Exception:
+            pass
+
+    try:
+        while True:
+            raw = await websocket.receive_text()
+            if len(raw) > 65536:
+                await websocket.close(code=4400)
+                break
+            try:
+                message = json.loads(raw)
+            except json.JSONDecodeError:
+                await websocket.close(code=4400)
+                break
+            kind = message.get("type") if isinstance(message, dict) else None
+            allowed_messages = {"offer", "answer", "ice_candidate", "renegotiate", "end"}
+            if kind not in allowed_messages:
+                await websocket.close(code=4400)
+                break
+            if role == "viewer" and kind not in {"offer", "ice_candidate", "renegotiate", "end"}:
+                await websocket.close(code=4403)
+                break
+            if role == "device" and kind not in {"answer", "ice_candidate", "renegotiate", "end"}:
+                await websocket.close(code=4403)
+                break
+            async with screen_connections_lock:
+                peer = screen_connections.get(session_id, {}).get(other_role)
+            if peer is not None:
+                await peer.send_text(raw)
+            if kind == "end":
+                break
+    except WebSocketDisconnect:
+        pass
+    finally:
+        async with screen_connections_lock:
+            peers = screen_connections.get(session_id, {})
+            peers.pop(role, None)
+            peer = peers.get(other_role)
+            if not peers:
+                screen_connections.pop(session_id, None)
+        if peer is not None:
+            try:
+                await peer.send_json({"type": "peer_disconnected"})
+                await peer.close(code=1000)
+            except Exception:
+                pass
+        current = db.get(ScreenSession, session_id)
+        if current is not None and current.state == "active":
+            current.state = "ended"
+            current.ended_at = datetime.now(timezone.utc)
+            db.add(AuditEvent(event_type="screen.signaling_disconnected", outcome="success", details={"session_id": session_id, "role": role}))
+            db.commit()
 
 
 @app.post("/v1/scans", status_code=201, tags=["scanning"])

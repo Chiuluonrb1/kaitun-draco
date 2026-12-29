@@ -98,5 +98,20 @@ CREATE TABLE screen_sessions (
 );
 CREATE INDEX screen_sessions_device_created_idx ON screen_sessions(device_id, created_at DESC);
 
--- Stream media is not stored in these tables. Future streams must be end-to-end
--- encrypted and available only while a current OS-level consent remains valid.
+
+CREATE TABLE screen_tickets (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    session_id UUID NOT NULL REFERENCES screen_sessions(id),
+    audience VARCHAR(16) NOT NULL CHECK (audience IN ('device','viewer')),
+    admin_id BIGINT REFERENCES admins(id),
+    device_id VARCHAR(36) REFERENCES devices(id),
+    token_digest CHAR(64) NOT NULL UNIQUE,
+    expires_at TIMESTAMPTZ NOT NULL,
+    used_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX screen_tickets_session_id_idx ON screen_tickets(session_id);
+
+-- Stream media is not stored in these tables. WebSocket signaling tickets are
+-- single-use and short-lived. Media must remain end-to-end encrypted and be
+-- available only while a current OS-level consent remains valid.
