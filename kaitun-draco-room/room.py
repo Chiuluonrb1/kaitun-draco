@@ -847,15 +847,15 @@ def _review_and_revise(
         last_review = review
         add_message(
             reviewer,
-            f"Phản biện câu trả lời của {author} (vòng {round_number}/{max_rounds}):\\n{review}",
+            f"Phản biện câu trả lời của {author} (vòng {round_number}/{max_rounds}):\n{review}",
         )
         if stop_event.is_set():
             return current_answer
         revised_raw, _ = _ask_direct_text(
             "openai" if author == "GPT" else "gemini",
             SYSTEM_PROMPT,
-            f"YÊU CẦU:\\n{prompt}\\n\\nBẢN CỦA BẠN:\\n{current_answer}\\n\\n"
-            f"PHẢN BIỆN VÒNG {round_number}:\\n{review}\\n\\n"
+            f"YÊU CẦU:\n{prompt}\n\nBẢN CỦA BẠN:\n{current_answer}\n\n"
+            f"PHẢN BIỆN VÒNG {round_number}:\n{review}\n\n"
             "Tự kiểm chứng từng ý phản biện, chỉ sửa điểm sai có căn cứ, "
             "giữ lại phần đúng và trả bản hoàn chỉnh. "
             "Nếu xuất tệp, dùng <<FILE: ten.ext>> ... <<END FILE>>.",
@@ -873,7 +873,7 @@ def _review_and_revise(
         add_message(
             reviewer,
             f"Vẫn còn điểm chưa thống nhất về câu trả lời của {author} "
-            f"sau {max_rounds} vòng sửa:\\n{final_review or last_review}",
+            f"sau {max_rounds} vòng sửa:\n{final_review or last_review}",
         )
     return current_answer
 
@@ -1076,7 +1076,7 @@ def _read_office_member(archive: zipfile.ZipFile, name: str) -> bytes:
 def _detect_upload_type(raw: bytes) -> tuple[str, str]:
     if raw.startswith(b"%PDF-"):
         return "pdf", ".pdf"
-    if raw.startswith(b"PK\\x03\\x04"):
+    if raw.startswith(b"PK\x03\x04"):
         try:
             import io
             with zipfile.ZipFile(io.BytesIO(raw)) as archive:
@@ -1088,9 +1088,9 @@ def _detect_upload_type(raw: bytes) -> tuple[str, str]:
         except Exception:
             pass
         return "zip", ".zip"
-    if raw.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
         return "image", ".png"
-    if raw.startswith(b"\\xff\\xd8\\xff"):
+    if raw.startswith(b"\xff\xd8\xff"):
         return "image", ".jpg"
     if raw.startswith((b"GIF87a", b"GIF89a")):
         return "image", ".gif"
@@ -1118,7 +1118,7 @@ def _extract_upload_text(path: Path, kind: str) -> str:
             names = _validate_office_archive(archive)
             if kind == "docx":
                 root = ET.fromstring(_read_office_member(archive, "word/document.xml"))
-                return "\\n".join("".join(p.itertext()) for p in root.iter() if p.tag.endswith("}p"))[:12000]
+                return "\n".join("".join(p.itertext()) for p in root.iter() if p.tag.endswith("}p"))[:12000]
             shared = []
             if "xl/sharedStrings.xml" in names:
                 root = ET.fromstring(_read_office_member(archive, "xl/sharedStrings.xml"))
@@ -1145,10 +1145,10 @@ def _extract_upload_text(path: Path, kind: str) -> str:
                         elif inline is not None:
                             item = "".join(inline.itertext())
                         values.append(item)
-                    rows.append("\\t".join(values))
+                    rows.append("\t".join(values))
                     if len(rows) >= 300:
                         break
-            return "\\n".join(rows)[:12000]
+            return "\n".join(rows)[:12000]
     if kind == "image":
         return "Đã đính kèm ảnh, nhưng AI Room bản hiện tại chưa có OCR/thị giác để đọc nội dung ảnh."
     return "Tệp nhị phân chưa hỗ trợ trích xuất nội dung."
