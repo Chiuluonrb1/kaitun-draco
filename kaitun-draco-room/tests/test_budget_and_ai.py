@@ -1254,3 +1254,38 @@ class ShellCommandInstallTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ChatMessageDeletionTests(unittest.TestCase):
+    def setUp(self):
+        import storage
+        self.storage = storage
+        self.temp = tempfile.TemporaryDirectory()
+        self.original_path = storage.DB_PATH
+        storage.DB_PATH = Path(self.temp.name) / "room.sqlite3"
+        storage.initialize()
+
+    def tearDown(self):
+        self.storage.DB_PATH = self.original_path
+        self.temp.cleanup()
+
+    def test_delete_latest_gpt_only_preserves_older_gpt_and_gemini(self):
+        self.storage.save_message("GPT", "GPT cũ")
+        self.storage.save_message("GEMINI", "Gemini mới")
+        self.storage.save_message("GPT", "GPT mới")
+        self.assertEqual(self.storage.delete_latest_message(("GPT", "GPT_LOCAL")), 1)
+        rows = self.storage.get_history()
+        self.assertEqual([row["content"] for row in rows], ["GPT cũ", "Gemini mới"])
+
+    def test_delete_latest_gemini_local_alias(self):
+        self.storage.save_message("GEMINI", "Gemini cloud cũ")
+        self.storage.save_message("GEMINI_LOCAL", "Gemini local mới")
+        self.assertEqual(self.storage.delete_latest_message(("GEMINI", "GEMINI_LOCAL")), 1)
+        rows = self.storage.get_history()
+        self.assertEqual([row["content"] for row in rows], ["Gemini cloud cũ"])
+
+    def test_clear_history_removes_every_message(self):
+        self.storage.save_message("YOU", "Xin chào")
+        self.storage.save_message("GPT", "Chào Đại ca")
+        self.assertEqual(self.storage.clear_history(), 2)
+        self.assertEqual(self.storage.get_history(), [])
