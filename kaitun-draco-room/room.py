@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import queue
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import re
 import os
 import shutil
@@ -915,22 +915,31 @@ def run_group_turn(prompt: str, max_rounds: int = 1) -> None:
     if stop_event.is_set():
         return
 
-    # Call both cloud providers at the same time; one slow endpoint must not
-    # make the other AI wait. Each provider still has its own local fallback.
+    # Start both providers together, but publish each answer as soon as that
+    # provider finishes. Never hold the faster answer while waiting for the slower one.
+    results: dict[str, tuple[str | None, bool]] = {}
     with ThreadPoolExecutor(max_workers=2, thread_name_prefix="kaitun-provider") as pool:
-        gpt_future = pool.submit(_ask_group_provider, ask_chatgpt, "openai", "GPT")
-        gemini_future = pool.submit(_ask_group_provider, ask_gemini, "gemini", "GEMINI")
-        gpt_raw, gpt_cloud = gpt_future.result()
-        gemini_raw, gemini_cloud = gemini_future.result()
-    if gpt_cloud and gpt_raw is not None:
-        visible = _save_generated_files(gpt_raw, "GPT")
-        add_message("GPT", visible or "(ChatGPT đã xuất tệp ở mục bên dưới.)")
-    if gemini_cloud and gemini_raw is not None:
-        visible = _save_generated_files(gemini_raw, "GEMINI")
-        add_message("GEMINI", visible or "(Gemini đã xuất tệp ở mục bên dưới.)")
+        futures = {
+            pool.submit(_ask_group_provider, ask_chatgpt, "openai", "GPT"): "GPT",
+            pool.submit(_ask_group_provider, ask_gemini, "gemini", "GEMINI"): "GEMINI",
+        }
+        for future in as_completed(futures):
+            sender = futures[future]
+            try:
+                raw, cloud = future.result()
+            except Exception as exc:
+                raw, cloud = None, False
+                add_message("SYSTEM", f"{display_name(sender)} gặp lỗi: {str(exc)[:180]}")
+            results[sender] = (raw, cloud)
+            if raw is not None:
+                visible = _save_generated_files(raw, sender)
+                add_message(sender if cloud else sender + "_LOCAL",
+                            visible or f"({display_name(sender)} đã xuất tệp ở mục bên dưới.)")
 
     if stop_event.is_set():
         return
+    gpt_raw, gpt_cloud = results.get("GPT", (None, False))
+    gemini_raw, gemini_cloud = results.get("GEMINI", (None, False))
     if gpt_raw is None or gemini_raw is None:
         return
     if not (gpt_cloud and gemini_cloud):
@@ -942,9 +951,7 @@ def run_group_turn(prompt: str, max_rounds: int = 1) -> None:
         add_message(
             "SYSTEM",
             "Lượt này chưa thể phản biện chéo: " + ", ".join(local_roles)
-            + " không kết nối được dịch vụ cloud nên đã trả lời bằng model cục bộ. "
-            "Câu trả lời local được giữ riêng và không được ghi nhãn là GPT/Gemini cloud. "
-            "Kiểm tra model/API key/kết nối bằng /status; không tự gọi lại để tránh phát sinh phí."
+            + " không kết nối được dịch vụ cloud. Câu trả lời cục bộ được đánh dấu riêng."
         )
         return
 
