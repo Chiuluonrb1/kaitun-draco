@@ -20,6 +20,7 @@ export default function App() {
   const [devices, setDevices] = useState<Device[]>([]);
   const [audit, setAudit] = useState<AuditEvent[]>([]);
   const [screenSessions, setScreenSessions] = useState<ScreenSession[]>([]);
+  const [screenDeviceId, setScreenDeviceId] = useState("");
   const [firewallRules, setFirewallRules] = useState<FirewallRule[]>([]);
   const [ruleDomain, setRuleDomain] = useState("");
   const [ruleCategory, setRuleCategory] = useState("manual");
@@ -116,6 +117,29 @@ export default function App() {
 
 
 
+
+
+  async function requestScreenSession() {
+    if (!token || !screenDeviceId) return;
+    setBusy(true); setError("");
+    try {
+      await api("/v1/screen-sessions", token, {
+        method: "POST", body: JSON.stringify({ device_id: screenDeviceId })
+      });
+      await refresh(token);
+    } catch (reason) { setError((reason as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  async function endScreenSession(sessionId: string) {
+    if (!token) return;
+    setBusy(true); setError("");
+    try {
+      await api(`/v1/screen-sessions/${sessionId}/end`, token, { method: "POST" });
+      await refresh(token);
+    } catch (reason) { setError((reason as Error).message); }
+    finally { setBusy(false); }
+  }
 
   async function createFirewallRule(event: FormEvent) {
     event.preventDefault();
@@ -228,6 +252,7 @@ export default function App() {
   const canInvite = isOwner || identity.role === "super_admin";
   const canRevoke = canInvite;
   const canManageFirewall = ["owner", "super_admin", "security_admin"].includes(identity.role);
+  const canRequestScreen = ["owner", "super_admin", "security_admin"].includes(identity.role);
 
   return <main className="shell">
     <header className="topbar">
@@ -298,11 +323,19 @@ export default function App() {
     </section>}
 
 
+
     <section className="panel">
-      <div className="panel-head"><div><h2>Phiên chia sẻ màn hình</h2><p>Trạng thái consent và phiên; live video/WebRTC chưa được kết nối.</p></div><button className="secondary" onClick={() => refresh(token)}>Làm mới</button></div>
-      <div className="table-wrap"><table><thead><tr><th>Thiết bị</th><th>Trạng thái</th><th>Yêu cầu lúc</th><th>Bắt đầu</th><th>Kết thúc</th></tr></thead><tbody>
-        {screenSessions.map(item => <tr key={item.session_id}><td>{item.device_name}</td><td>{item.state}</td><td>{new Date(item.created_at).toLocaleString()}</td><td>{item.started_at ? new Date(item.started_at).toLocaleString() : "—"}</td><td>{item.ended_at ? new Date(item.ended_at).toLocaleString() : "—"}</td></tr>)}
-        {screenSessions.length === 0 && <tr><td colSpan={5} className="empty">Chưa có phiên.</td></tr>}
+      <div className="panel-head"><div><h2>Phiên chia sẻ màn hình</h2><p>Yêu cầu chỉ được tạo khi thiết bị đã tự cấp consent OS. Người dùng thiết bị phải chấp nhận trên máy. Video/WebRTC chưa được kết nối.</p></div><button className="secondary" onClick={() => refresh(token)}>Làm mới</button></div>
+      {canRequestScreen && <div className="admin-form">
+        <label>Thiết bị đã đăng ký<select value={screenDeviceId} onChange={e => setScreenDeviceId(e.target.value)}>
+          <option value="">Chọn thiết bị</option>
+          {devices.filter(device => device.status === "active").map(device => <option key={device.id} value={device.id}>{device.display_name} · {device.platform}</option>)}
+        </select></label>
+        <button disabled={busy || !screenDeviceId} onClick={requestScreenSession}>Gửi yêu cầu xem màn hình</button>
+      </div>}
+      <div className="table-wrap"><table><thead><tr><th>Thiết bị</th><th>Trạng thái</th><th>Yêu cầu lúc</th><th>Bắt đầu</th><th>Kết thúc</th><th></th></tr></thead><tbody>
+        {screenSessions.map(item => <tr key={item.session_id}><td>{item.device_name}</td><td>{item.state}</td><td>{new Date(item.created_at).toLocaleString()}</td><td>{item.started_at ? new Date(item.started_at).toLocaleString() : "—"}</td><td>{item.ended_at ? new Date(item.ended_at).toLocaleString() : "—"}</td><td>{["requested", "active"].includes(item.state) && canRequestScreen && <button className="danger" disabled={busy} onClick={() => endScreenSession(item.session_id)}>Kết thúc</button>}</td></tr>)}
+        {screenSessions.length === 0 && <tr><td colSpan={6} className="empty">Chưa có phiên.</td></tr>}
       </tbody></table></div>
     </section>
 
