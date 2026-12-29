@@ -164,3 +164,45 @@ def test_authorized_screen_and_scan_routes_are_still_disabled():
         assert client.post("/v1/scans", headers=headers).status_code == 501
     finally:
         cleanup(engine, path, old)
+
+
+def test_device_enrollment_token_is_single_use_and_device_credential_works():
+    client, admin_token, engine, path, old = make_client(role="owner")
+    try:
+        admin_headers = {"Authorization": "Bearer " + admin_token}
+        invite_response = client.post("/v1/devices/enrollment-tokens", headers=admin_headers, json={"expires_minutes": 10})
+        assert invite_response.status_code == 201
+        invite = invite_response.json()["enrollment_token"]
+        enroll_response = client.post("/v1/devices/enroll", json={
+            "enrollment_token": invite,
+            "display_name": "Test Android",
+            "platform": "android",
+            "app_version": "0.1-test",
+        })
+        assert enroll_response.status_code == 201
+        enrolled = enroll_response.json()
+        device_headers = {"Authorization": "Bearer " + enrolled["device_credential"]}
+        heartbeat = client.post("/v1/device/heartbeat", headers=device_headers)
+        assert heartbeat.status_code == 200
+        assert heartbeat.json()["device_id"] == enrolled["device_id"]
+        replay = client.post("/v1/devices/enroll", json={
+            "enrollment_token": invite,
+            "display_name": "Second Device",
+            "platform": "ios",
+        })
+        assert replay.status_code == 401
+        revoke = client.delete("/v1/devices/" + enrolled["device_id"], headers=admin_headers)
+        assert revoke.status_code == 200
+        assert client.post("/v1/device/heartbeat", headers=device_headers).status_code == 401
+    finally:
+        cleanup(engine, path, old)
+
+
+def test_viewer_cannot_create_device_enrollment_token():
+    client, token, engine, path, old = make_client(role="viewer")
+    try:
+        headers = {"Authorization": "Bearer " + token}
+        response = client.post("/v1/devices/enrollment-tokens", headers=headers, json={})
+        assert response.status_code == 403
+    finally:
+        cleanup(engine, path, old)

@@ -30,21 +30,21 @@ CREATE TABLE login_attempts (
 );
 
 CREATE TABLE devices (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    display_name TEXT NOT NULL,
-    platform TEXT NOT NULL CHECK (platform IN ('android','ios')),
-    app_version TEXT,
-    credential_digest TEXT UNIQUE,
-    enrolled_at TIMESTAMPTZ,
+    id VARCHAR(36) PRIMARY KEY,
+    display_name VARCHAR(120) NOT NULL,
+    platform VARCHAR(16) NOT NULL CHECK (platform IN ('android','ios')),
+    app_version VARCHAR(40),
+    credential_digest CHAR(64) NOT NULL UNIQUE,
+    created_by_admin_id BIGINT NOT NULL REFERENCES admins(id),
+    enrolled_at TIMESTAMPTZ NOT NULL,
     last_seen_at TIMESTAMPTZ,
-    revoked_at TIMESTAMPTZ,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    revoked_at TIMESTAMPTZ
 );
 
 CREATE TABLE enrollment_tokens (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    token_digest TEXT NOT NULL UNIQUE,
-    created_by BIGINT NOT NULL REFERENCES admins(id),
+    id VARCHAR(36) PRIMARY KEY,
+    token_digest CHAR(64) NOT NULL UNIQUE,
+    created_by_admin_id BIGINT NOT NULL REFERENCES admins(id),
     expires_at TIMESTAMPTZ NOT NULL,
     used_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -53,7 +53,7 @@ CREATE TABLE enrollment_tokens (
 CREATE TABLE audit_events (
     id BIGSERIAL PRIMARY KEY,
     actor_admin_id BIGINT REFERENCES admins(id),
-    device_id UUID REFERENCES devices(id),
+    device_id VARCHAR(36) REFERENCES devices(id),
     event_type TEXT NOT NULL,
     outcome TEXT NOT NULL CHECK (outcome IN ('success','denied','failure')),
     details JSONB NOT NULL DEFAULT '{}'::jsonb,
@@ -64,7 +64,7 @@ CREATE INDEX audit_events_device_id_idx ON audit_events(device_id, created_at DE
 
 CREATE TABLE scan_results (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    device_id UUID NOT NULL REFERENCES devices(id),
+    device_id VARCHAR(36) NOT NULL REFERENCES devices(id),
     scan_type TEXT NOT NULL CHECK (scan_type IN ('quick','deep')),
     engine_version TEXT NOT NULL,
     definition_version TEXT NOT NULL,

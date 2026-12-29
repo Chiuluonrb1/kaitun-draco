@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 from datetime import datetime, timezone
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -5,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.database import Admin, AdminSession, SessionLocal
+from app.database import Admin, AdminSession, Device, SessionLocal
 from app.policy import Role
 from app.security import verify_access_token
 
@@ -42,6 +44,19 @@ def current_admin(
     if session.admin_id != admin_id or admin is None or not admin.active or admin.role != claims.get("role"):
         raise HTTPException(status_code=401, detail="Admin account is inactive or changed")
     return admin
+
+
+def current_device(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+    db: Session = Depends(get_db),
+) -> Device:
+    if credentials is None:
+        raise HTTPException(status_code=401, detail="Device authentication required")
+    digest = hashlib.sha256(credentials.credentials.encode()).hexdigest()
+    device = db.scalar(select(Device).where(Device.credential_digest == digest))
+    if device is None or device.revoked_at is not None or not hmac.compare_digest(device.credential_digest, digest):
+        raise HTTPException(status_code=401, detail="Invalid or revoked device credential")
+    return device
 
 
 def require_roles(*roles: Role):

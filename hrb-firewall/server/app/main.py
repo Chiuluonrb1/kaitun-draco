@@ -1,4 +1,7 @@
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+import secrets
+import uuid
 from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException
@@ -7,9 +10,9 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.auth import current_admin, get_db, require_roles
+from app.auth import current_admin, current_device, get_db, require_roles
 from app.config import settings
-from app.database import Admin, AdminSession, AuditEvent, LoginAttempt, init_db
+from app.database import Admin, AdminSession, AuditEvent, Device, EnrollmentToken, LoginAttempt, init_db
 from app.policy import Role
 from app.security import hash_password, issue_access_token, verify_access_token, verify_password, verify_totp
 
@@ -35,6 +38,17 @@ class AdminCreateRequest(BaseModel):
 
 class AdminStatusRequest(BaseModel):
     active: bool
+
+
+class EnrollmentTokenRequest(BaseModel):
+    expires_minutes: int = Field(default=15, ge=5, le=60)
+
+
+class DeviceEnrollRequest(BaseModel):
+    enrollment_token: str = Field(min_length=32, max_length=128)
+    display_name: str = Field(min_length=1, max_length=120)
+    platform: Literal["android", "ios"]
+    app_version: str | None = Field(default=None, max_length=40)
 
 
 @app.on_event("startup")
@@ -173,6 +187,90 @@ def list_audit_events(
         for event in events
     ]
 
+
+
+@app.post("/v1/devices/enrollment-tokens", status_code=201, tags=["devices"])
+def create_enrollment_token(
+    request: EnrollmentTokenRequest,
+    admin: Admin = Depends(require_roles(Role.OWNER, Role.SUPER_ADMIN)),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    raw_token = secrets.token_urlsafe(32)
+    now = datetime.now(timezone.utc)
+    item = EnrollmentToken(
+        id=str(uuid.uuid4()),
+        token_digest=sha256(raw_token.encode()).hexdigest(),
+        created_by_admin_id=admin.id,
+        expires_at=now + timedelta(minutes=request.expires_minutes),
+    )
+    db.add(item)
+    db.add(AuditEvent(actor_admin_id=admin.id, event_type="device.enrollment_token_created", outcome="success"))
+    db.commit()
+    return {"enrollment_token": raw_token, "expires_at": item.expires_at.isoformat()}
+
+
+@app.post("/v1/devices/enroll", status_code=201, tags=["devices"])
+def enroll_device(request: DeviceEnrollRequest, db: Session = Depends(get_db)) -> dict[str, str]:
+    digest = sha256(request.enrollment_token.encode()).hexdigest()
+    invite = db.scalar(select(EnrollmentToken).where(EnrollmentToken.token_digest == digest).with_for_update())
+    now = datetime.now(timezone.utc)
+    if invite is None or invite.used_at is not None or invite.expires_at.replace(tzinfo=timezone.utc) <= now:
+        raise HTTPException(status_code=401, detail="Enrollment token is invalid, expired, or already used")
+    raw_credential = secrets.token_urlsafe(48)
+    device = Device(
+        id=str(uuid.uuid4()),
+        display_name=request.display_name,
+        platform=request.platform,
+        app_version=request.app_version,
+        credential_digest=sha256(raw_credential.encode()).hexdigest(),
+        created_by_admin_id=invite.created_by_admin_id,
+        enrolled_at=now,
+    )
+    invite.used_at = now
+    db.add(device)
+    db.add(AuditEvent(actor_admin_id=invite.created_by_admin_id, event_type="device.enrolled", outcome="success", details={"device_id": device.id, "platform": device.platform}))
+    db.commit()
+    return {"device_id": device.id, "device_credential": raw_credential, "status": "enrolled"}
+
+
+@app.get("/v1/devices", tags=["devices"])
+def list_devices(
+    admin: Admin = Depends(require_roles(Role.OWNER, Role.SUPER_ADMIN, Role.SECURITY_ADMIN, Role.VIEWER)),
+    db: Session = Depends(get_db),
+) -> list[dict[str, str | None]]:
+    devices = db.scalars(select(Device).order_by(Device.enrolled_at.desc())).all()
+    return [
+        {"id": item.id, "display_name": item.display_name, "platform": item.platform,
+         "app_version": item.app_version, "status": "revoked" if item.revoked_at else "active",
+         "last_seen_at": item.last_seen_at.isoformat() if item.last_seen_at else None}
+        for item in devices
+    ]
+
+
+@app.delete("/v1/devices/{device_id}", tags=["devices"])
+def revoke_device(
+    device_id: str,
+    admin: Admin = Depends(require_roles(Role.OWNER, Role.SUPER_ADMIN)),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    device = db.get(Device, device_id)
+    if device is None:
+        raise HTTPException(status_code=404, detail="Device not found")
+    if device.revoked_at is None:
+        device.revoked_at = datetime.now(timezone.utc)
+        db.add(AuditEvent(actor_admin_id=admin.id, event_type="device.revoked", outcome="success", details={"device_id": device.id}))
+        db.commit()
+    return {"device_id": device.id, "status": "revoked"}
+
+
+@app.post("/v1/device/heartbeat", tags=["devices"])
+def device_heartbeat(
+    device: Device = Depends(current_device),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    device.last_seen_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"device_id": device.id, "status": "connected", "server_time": device.last_seen_at.isoformat()}
 
 @app.post("/v1/screen-sessions", tags=["screen"])
 def create_screen_session(
