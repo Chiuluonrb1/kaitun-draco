@@ -4,9 +4,12 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
 import java.security.MessageDigest
 
 /** Local inventory/static heuristic scanner; it does not claim malware certainty. */
@@ -33,6 +36,52 @@ class ApkScanEngine(private val context: Context) {
             mediumRisk = findings.count { it.risk == "medium" },
             findings = findings
         )
+    }
+
+
+    @Suppress("DEPRECATION")
+    fun scanApkUri(uri: Uri): ScanFinding {
+        val temporaryApk = File.createTempFile("hrb-selected-", ".apk", context.cacheDir)
+        try {
+            val input = context.contentResolver.openInputStream(uri)
+                ?: throw IOException("Không mở được file do người dùng chọn")
+            input.use { source ->
+                FileOutputStream(temporaryApk).use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val count = source.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        if (total > MAX_SELECTED_APK_BYTES) {
+                            throw IOException("APK vượt giới hạn quét 200 MB")
+                        }
+                        output.write(buffer, 0, count)
+                    }
+                }
+            }
+            val hash = sha256(temporaryApk)
+            val flags = PackageManager.GET_PERMISSIONS or
+                if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else 0
+            val info = context.packageManager.getPackageArchiveInfo(temporaryApk.absolutePath, flags)
+                ?: return ScanFinding(
+                    packageName = "user-selected-apk",
+                    appLabel = "User-selected APK",
+                    apkSha256 = hash,
+                    signerSha256 = null,
+                    risk = "unknown",
+                    reasons = listOf("APK manifest could not be parsed; hash only, no malware verdict"),
+                    scanStatus = "partial"
+                )
+            info.applicationInfo?.let {
+                it.sourceDir = temporaryApk.absolutePath
+                it.publicSourceDir = temporaryApk.absolutePath
+            }
+            val finding = inspect(info)
+            return if (finding.apkSha256 == null) finding.copy(apkSha256 = hash) else finding
+        } finally {
+            temporaryApk.delete()
+        }
     }
 
     private fun inspect(info: PackageInfo): ScanFinding {
@@ -95,6 +144,6 @@ class ApkScanEngine(private val context: Context) {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private fun sha256(bytes: ByteArray): String =
+    companion object { private const val MAX_SELECTED_APK_BYTES = 200L * 1024 * 1024 }\n\n    private fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 }

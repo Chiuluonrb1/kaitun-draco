@@ -21,7 +21,7 @@
 
 ### Android
 - Kotlin app source and CI build.
-- Installed-app/APK inventory, SHA-256 for readable APKs, signing-certificate digest, and static permission heuristics. Results may be partial where Android blocks APK access.
+- Installed-app inventory and user-selected APK scanning, SHA-256 for readable APKs, signing-certificate digest, and static permission heuristics. Selected APKs are deleted from temporary cache after scan. Results may be partial where Android blocks APK access.
 - HTTPS device enrollment; credential encrypted with Android Keystore; heartbeat and Deep Scan result upload.
 - A limited DNS-only VpnService: user enters domains to block; only DNS requests to the synthetic resolver traverse the TUN interface. Other IP traffic is not routed through HRB.
 - MediaProjection consent/foreground-service test path. It discards frames locally; no video is sent or stored.

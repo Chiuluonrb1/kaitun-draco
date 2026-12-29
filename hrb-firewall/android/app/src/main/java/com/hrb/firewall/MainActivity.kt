@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.net.VpnService
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.Manifest
@@ -56,6 +57,17 @@ class MainActivity : Activity() {
             text = "Deep Scan ứng dụng đã cài và gửi kết quả"
             setOnClickListener { runDeepScan() }
         }
+        val scanApk = Button(this).apply {
+            text = "Deep Scan APK do bạn chọn"
+            setOnClickListener {
+                val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/vnd.android.package-archive"
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivityForResult(picker, REQUEST_APK_PICKER)
+            }
+        }
         val startDns = Button(this).apply {
             text = "Bật DNS Firewall"
             setOnClickListener { requestDnsVpn() }
@@ -81,7 +93,7 @@ class MainActivity : Activity() {
                 status.text = "Đã gửi yêu cầu dừng chia sẻ."
             }
         }
-        listOf(title, status, serverUrl, deviceName, inviteCode, enroll, scan, blockedDomains, startDns, stopDns, share, stop).forEach { view ->
+        listOf(title, status, serverUrl, deviceName, inviteCode, enroll, scan, scanApk, blockedDomains, startDns, stopDns, share, stop).forEach { view ->
             layout.addView(view, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = 14
             })
@@ -155,6 +167,36 @@ class MainActivity : Activity() {
         }
     }
 
+
+    private fun scanSelectedApk(uri: Uri) {
+        val credential = tokenStore.read()
+        val url = serverUrl.text.toString().trim()
+        status.text = "Đang sao chép APK tạm thời để quét. File sẽ bị xóa khỏi cache sau khi hoàn tất."
+        executor.execute {
+            val result = runCatching {
+                val finding = ApkScanEngine(this).scanApkUri(uri)
+                val summary = ScanSummary(
+                    scanned = 1,
+                    readable = if (finding.apkSha256 != null) 1 else 0,
+                    highRisk = if (finding.risk == "high") 1 else 0,
+                    mediumRisk = if (finding.risk == "medium") 1 else 0,
+                    findings = listOf(finding)
+                )
+                if (credential != null) HRBApiClient(url).uploadDeepScan(credential, summary)
+                finding
+            }
+            runOnUiThread {
+                status.text = result.fold(
+                    onSuccess = { finding ->
+                        val sent = if (credential != null) "Đã gửi hash/kết quả về HRB Server." else "Chưa đăng ký HRB Server; kết quả chỉ ở máy."
+                        "APK: ${finding.appLabel} · mức ${finding.risk}. ${finding.reasons.joinToString("; ")}. ${sent}"
+                    },
+                    onFailure = { "Không thể quét APK: ${it.message ?: it.javaClass.simpleName}" }
+                )
+            }
+        }
+    }
+
     private fun runDeepScan() {
         val credential = tokenStore.read()
         val url = serverUrl.text.toString().trim()
@@ -184,6 +226,10 @@ class MainActivity : Activity() {
     @Deprecated("Uses Activity result API for compatibility with a no-dependency Android foundation")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_APK_PICKER) {
+            if (resultCode == RESULT_OK) data?.data?.let(::scanSelectedApk)
+            return
+        }
         if (requestCode == REQUEST_VPN) {
             if (resultCode == RESULT_OK) launchDnsVpn()
             else status.text = "Bạn chưa cấp quyền VPN. DNS Firewall chưa được bật."
@@ -212,6 +258,7 @@ class MainActivity : Activity() {
         private const val REQUEST_CAPTURE = 7302
         private const val REQUEST_NOTIFICATIONS = 7303
         private const val REQUEST_VPN = 7305
+        private const val REQUEST_APK_PICKER = 7306
         private const val APP_VERSION = "0.1.0"
     }
 }
