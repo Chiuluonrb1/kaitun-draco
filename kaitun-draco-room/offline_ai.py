@@ -43,7 +43,7 @@ def _default_server_binary() -> Path:
     return DEFAULT_SERVER_BIN
 MAX_CONTEXT_BYTES = 10_000
 _SERVER_LOCK = threading.Lock()
-MAX_OUTPUT_TOKENS = 384
+MAX_OUTPUT_TOKENS = 128
 MAX_RESPONSE_BYTES = 2_000_000
 
 
@@ -73,10 +73,10 @@ def _configuration() -> tuple[str, str, int]:
     if not model or len(model) > 128 or any(ch in model for ch in "\r\n"):
         raise RuntimeError("Tên model AI cục bộ không hợp lệ.")
     try:
-        timeout = int(os.environ.get("KDR_LOCAL_TIMEOUT", "60"))
+        timeout = int(os.environ.get("KDR_LOCAL_TIMEOUT", "240"))
     except ValueError as exc:
         raise RuntimeError("KDR_LOCAL_TIMEOUT phải là số giây.") from exc
-    timeout = max(5, min(timeout, 180))
+    timeout = max(5, min(timeout, 600))
     return endpoint, model, timeout
 
 
@@ -147,7 +147,7 @@ def _ensure_local_server(endpoint: str, model: str, timeout: int) -> None:
         )
 
     try:
-        context = int(os.environ.get("KDR_LOCAL_CONTEXT", "1024"))
+        context = int(os.environ.get("KDR_LOCAL_CONTEXT", "512"))
         threads = int(os.environ.get("KDR_LOCAL_THREADS", "1"))
         startup_timeout = int(os.environ.get("KDR_LOCAL_STARTUP_TIMEOUT", "120"))
     except ValueError as exc:
@@ -176,7 +176,7 @@ def _ensure_local_server(endpoint: str, model: str, timeout: int) -> None:
             "--host", host, "--port", str(port),
             "--parallel", "1",
             "-c", str(context), "-t", str(threads),
-            "-b", "128", "-ub", "64",
+            "-b", "32", "-ub", "16",
         ]
         try:
             with log_path.open("ab") as log_stream:
