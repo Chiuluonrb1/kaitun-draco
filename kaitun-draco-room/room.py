@@ -1133,11 +1133,87 @@ def pick_and_attach_file() -> None:
             pass
 
 
+def show_history_console() -> None:
+    history = storage.get_history(limit=12)
+    print("\n========== LỊCH SỬ AI ROOM ==========")
+    print(f"Tổng tin nhắn đã lưu: {storage.count_messages()}")
+    if not history:
+        print("Chưa có lịch sử.")
+        return
+    for item in history:
+        sender = str(item.get("sender", "SYSTEM")).upper()
+        content = str(item.get("content", "")).replace("\n", " ")
+        if sender == "FILE":
+            content = content.split("Nội dung trích xuất", 1)[0].strip()
+        print(f"[{format_timestamp(item.get('created_at'))}] {display_name(sender)}: {content[:160]}")
+
+
+def control_menu() -> None:
+    while True:
+        print("\n╔══════════════════════════════════╗")
+        print("║       NHÓM 2 THẰNG TAY SAI       ║")
+        print("╚══════════════════════════════════╝")
+        print("1. Vào phòng chat")
+        print("2. Xem lịch sử (/lichsu)")
+        print("3. Xuất lịch sử TXT (/save)")
+        print("4. Xem ngân sách (/budget)")
+        print("5. Kiểm tra trạng thái AI")
+        print("0. Thoát")
+        choice = input("Chọn chức năng: ").strip()
+        if choice == "1":
+            subprocess.run([sys.executable, str(Path(__file__).resolve()), "--chat"], check=False)
+        elif choice == "2":
+            show_history_console()
+        elif choice == "3":
+            try:
+                print(save_text_file("all"))
+            except Exception as exc:
+                print("Không xuất được:", exc)
+        elif choice == "4":
+            ensure_budget_configuration()
+            print(_budget_summary())
+        elif choice == "5":
+            print(_status_text())
+        elif choice == "0":
+            return
+        else:
+            print("Chọn số từ 0 đến 5.")
+
+
+def install_shell_commands() -> None:
+    block = (
+        "\n# >>> KAITUN DRACO AI ROOM COMMANDS >>>\n"
+        'menu() { python "$HOME/kaitun-draco-room/room.py" --menu; }\n'
+        'chat() { python "$HOME/kaitun-draco-room/room.py" --chat; }\n'
+        "# <<< KAITUN DRACO AI ROOM COMMANDS <<<\n"
+    )
+    for filename in (".bashrc", ".bash_profile"):
+        target = Path.home() / filename
+        existing = target.read_text(encoding="utf-8") if target.exists() else ""
+        if "# >>> KAITUN DRACO AI ROOM COMMANDS >>>" in existing:
+            print("Đã có lệnh trong", filename)
+            continue
+        if target.exists():
+            backup = target.with_name(target.name + ".backup-" + datetime.now().strftime("%Y%m%d-%H%M%S"))
+            shutil.copy2(target, backup)
+            print("Sao lưu:", backup)
+        target.write_text(existing.rstrip() + block, encoding="utf-8")
+        print("Đã thêm lệnh vào", target)
+    print("Dùng menu hoặc chat ở dấu nhắc Termux. Bash coi /menu là đường dẫn tuyệt đối nên không thể tạo alias /menu thông thường.")
+
+
 def handle_command(command: str) -> bool:
     value = command.strip().lower()
     if value in ("/exit", "/quit"):
         if app is not None:
             app.exit()
+        return True
+    if value == "/menu":
+        if app is not None:
+            app.exit(result="menu")
+        return True
+    if value == "/chat":
+        add_message("SYSTEM", "Đại ca đang ở trong phòng chat rồi.")
         return True
     if value == "/help":
         add_message(
@@ -1322,6 +1398,19 @@ def build_app() -> Application:
 
 def main() -> int:
     global app, worker_thread
+    mode = sys.argv[1] if len(sys.argv) > 1 else "--chat"
+    if mode == "--menu":
+        control_menu()
+        return 0
+    if mode == "--history":
+        show_history_console()
+        return 0
+    if mode == "--install-shell":
+        install_shell_commands()
+        return 0
+    if mode != "--chat":
+        print("Cú pháp: python room.py [--chat|--menu|--history|--install-shell]")
+        return 2
     ensure_budget_configuration()
     load_history()
     if not messages:
@@ -1338,8 +1427,9 @@ def main() -> int:
         target=_ai_worker, name="kaitun-ai-worker", daemon=False
     )
     worker_thread.start()
+    menu_requested = False
     try:
-        app.run()
+        menu_requested = app.run() == "menu"
     except (KeyboardInterrupt, EOFError):
         pass
     finally:
@@ -1356,6 +1446,8 @@ def main() -> int:
             # stop_event prevents starting the next provider after it returns.
             worker_thread.join(timeout=HTTP_TIMEOUT_SECONDS + 10)
     print("\nĐã thoát Nhóm 2 thằng tay sai.")
+    if menu_requested:
+        control_menu()
     return 0
 
 
