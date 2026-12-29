@@ -54,7 +54,16 @@ cp .env.example .env
 pytest -q
 uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
-Set independent random `HRB_JWT_SECRET` and `HRB_ENCRYPTION_KEY` values, each at least 32 bytes. Never commit real secrets.
+Set independent secrets before starting the private server. Generate them locally (never paste them into chat or commit them):
+```sh
+# JWT signing secret (hex string, 32 random bytes)
+openssl rand -hex 32
+# Fernet encryption key (required exact format)
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+# PostgreSQL password (32 random bytes)
+openssl rand -hex 32
+```
+Put the JWT and Fernet keys in `hrb-firewall/server/.env`; put the PostgreSQL password in the repository-root `.env`. Production startup rejects placeholder keys, reused JWT/encryption keys, invalid Fernet keys, and short database passwords. Never commit real secrets.
 
 Create the first Owner from a trusted local shell:
 ```sh
