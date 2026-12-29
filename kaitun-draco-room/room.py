@@ -1732,13 +1732,11 @@ def build_app() -> Application:
 
     @key_bindings.add("pageup")
     def history_page_up(event):
-        height = max(5, int(getattr(message_view, "height", 15) or 15))
-        scroll_history(-height)
+        scroll_history(-12)
 
     @key_bindings.add("pagedown")
     def history_page_down(event):
-        height = max(5, int(getattr(message_view, "height", 15) or 15))
-        scroll_history(height)
+        scroll_history(12)
 
     @key_bindings.add("c-up")
     def history_line_up(event):
@@ -1761,7 +1759,7 @@ def build_app() -> Application:
         global follow_latest
         follow_latest = True
         if message_view is not None:
-            message_view.vertical_scroll = 10**9
+            message_view.vertical_scroll = 0
         event.app.invalidate()
 
     @key_bindings.add("enter")
