@@ -30,7 +30,7 @@ ALLOWED_FILES = {
     "setup_keys.py", "storage.py", "ui_test.py", "sync.py",
     "github_bridge.py", "setup_github.py", "offline_ai.py",
     "tests/test_setup_github_clipboard.py", "setup_offline_termux.sh",
-    "tests/test_budget_and_ai.py",
+    "tests/test_budget_and_ai.py", "tests/test_offline_startup_diagnostics.py",
 }
 SECRET_PATTERNS = (
     re.compile(r"sk-[A-Za-z0-9_-]{20,}"),
