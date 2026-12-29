@@ -58,12 +58,12 @@ Set independent secrets before starting the private server. Generate them locall
 ```sh
 # JWT signing secret (hex string, 32 random bytes)
 openssl rand -hex 32
-# Fernet encryption key (required exact format)
-python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+# Separate MFA encryption secret (32 random bytes)
+openssl rand -hex 32
 # PostgreSQL password (32 random bytes)
 openssl rand -hex 32
 ```
-Put the JWT and Fernet keys in `hrb-firewall/server/.env`; put the PostgreSQL password in the repository-root `.env`. Production startup rejects placeholder keys, reused JWT/encryption keys, invalid Fernet keys, and short database passwords. Never commit real secrets.
+Put the JWT and Fernet keys in `hrb-firewall/server/.env`; put the PostgreSQL password in the repository-root `.env`. Production startup rejects placeholder keys, reused JWT/encryption keys, and short database passwords. Never commit real secrets.
 
 Create the first Owner from a trusted local shell:
 ```sh

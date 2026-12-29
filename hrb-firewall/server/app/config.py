@@ -1,7 +1,6 @@
 import hmac
 from urllib.parse import urlsplit
 
-from cryptography.fernet import Fernet
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -27,11 +26,7 @@ class Settings(BaseSettings):
             if len(jwt_value.encode("utf-8")) < 32 or any(marker in jwt_value.upper() for marker in placeholders):
                 raise RuntimeError("HRB_JWT_SECRET must be a unique random value of at least 32 bytes")
             if len(encryption_value.encode("utf-8")) < 32 or any(marker in encryption_value.upper() for marker in placeholders):
-                raise RuntimeError("HRB_ENCRYPTION_KEY must be a generated Fernet key")
-            try:
-                Fernet(encryption_value.encode("ascii"))
-            except (ValueError, UnicodeEncodeError):
-                raise RuntimeError("HRB_ENCRYPTION_KEY must be a valid URL-safe base64 Fernet key")
+                raise RuntimeError("HRB_ENCRYPTION_KEY must be a unique random value of at least 32 bytes")
             if hmac.compare_digest(jwt_value, encryption_value):
                 raise RuntimeError("JWT and encryption keys must be different")
             database = urlsplit(self.database_url)

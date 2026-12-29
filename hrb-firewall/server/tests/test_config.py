@@ -24,7 +24,7 @@ def test_production_accepts_independent_strong_keys_and_https_origin():
 
 @pytest.mark.parametrize("field,value", [
     ("jwt_secret", "REPLACE_WITH_AT_LEAST_32_RANDOM_BYTES"),
-    ("encryption_key", "GENERATE_WITH_FERNET_KEY"),
+    ("encryption_key", "REPLACE_WITH_A_DIFFERENT_RANDOM_32_BYTE_SECRET"),
 ])
 def test_production_rejects_placeholder_secrets(field, value):
     with pytest.raises(RuntimeError):
