@@ -414,10 +414,10 @@ class GPTGeminiDebateTests(unittest.TestCase):
     def test_group_turn_uses_local_fallback_when_cloud_provider_fails(self):
         import room
 
-        with patch.object(room, "ask_chatgpt", side_effect=RuntimeError("cloud unavailable")), \\
-             patch.object(room, "ask_gemini", return_value=("Gemini cloud.", 0.01)), \\
-             patch.object(room.offline_ai, "ask", return_value=("GPT local.", 0.2)) as local, \\
-             patch.object(room, "_review_and_revise") as review, \\
+        with patch.object(room, "ask_chatgpt", side_effect=RuntimeError("cloud unavailable")), \
+             patch.object(room, "ask_gemini", return_value=("Gemini cloud.", 0.01)), \
+             patch.object(room.offline_ai, "ask", return_value=("GPT local.", 0.2)) as local, \
+             patch.object(room, "_review_and_revise") as review, \
              patch.object(room, "add_message") as add:
             room.run_group_turn("Câu hỏi kiểm tra.")
         local.assert_called_once_with("openai")
