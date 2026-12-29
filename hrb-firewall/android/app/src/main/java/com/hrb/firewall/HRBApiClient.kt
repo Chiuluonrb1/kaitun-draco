@@ -69,10 +69,6 @@ class HRBApiClient(baseUrl: String) {
         post("/v1/device/screen-sessions/$sessionId/end", JSONObject(), deviceCredential)
     }
 
-    fun declineScreenRequest(deviceCredential: String, sessionId: String) {
-        post("/v1/device/screen-sessions/$sessionId/end", JSONObject(), deviceCredential)
-    }
-
     fun uploadDeepScan(deviceCredential: String, summary: ScanSummary) {
         val findings = JSONArray()
         summary.findings.forEach { finding ->
