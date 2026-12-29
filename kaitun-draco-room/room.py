@@ -685,6 +685,139 @@ def ask_gemini() -> tuple[str, float]:
     return ask_provider("gemini")
 
 
+def _ask_direct_text(provider: str, system_text: str, user_text: str) -> tuple[str, float]:
+    """Send a focused debate turn with the same reservation/settlement safeguards."""
+    keys = secrets_store.load_keys()
+    key = keys.get(provider, "")
+    if not key:
+        raise RuntimeError("Chưa cấu hình khóa " + provider.upper() + ".")
+    if provider == "openai":
+        model = OPENAI_MODEL
+        payload = {
+            "model": model,
+            "input": [
+                {"role": "system", "content": system_text},
+                {"role": "user", "content": user_text},
+            ],
+            "max_output_tokens": MAX_OUTPUT_TOKENS,
+        }
+        url = "https://api.openai.com/v1/responses"
+        headers = {"Authorization": "Bearer " + key, "Content-Type": "application/json"}
+    elif provider == "gemini":
+        model = GEMINI_MODEL
+        payload = {
+            "systemInstruction": {"parts": [{"text": system_text}]},
+            "contents": [{"role": "user", "parts": [{"text": user_text}]}],
+            "generationConfig": {"maxOutputTokens": MAX_OUTPUT_TOKENS},
+        }
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            + model + ":generateContent"
+        )
+        headers = {"x-goog-api-key": key, "Content-Type": "application/json"}
+    else:
+        raise ValueError("Nhà cung cấp AI không được hỗ trợ.")
+
+    request_bytes = len(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+    reservation = budget.reserve_call(
+        provider, model, request_bytes + 256, MAX_OUTPUT_TOKENS
+    )
+    budget.mark_submitted(reservation)
+    try:
+        data, _ = _post_json(url, headers, payload)
+        if provider == "openai":
+            answer, input_tokens, output_tokens = _extract_openai(data)
+        else:
+            answer, input_tokens, output_tokens = _extract_gemini(data)
+        cost = budget.settle_call(reservation, input_tokens, output_tokens)
+        return answer, cost
+    except ProviderHTTPError as exc:
+        if exc.status in (400, 401, 403, 404, 413, 422, 429):
+            try:
+                budget.release_rejected_call(reservation, exc.status)
+            except Exception:
+                try:
+                    budget.mark_unknown(reservation)
+                except Exception:
+                    pass
+        else:
+            try:
+                budget.mark_unknown(reservation)
+            except Exception:
+                pass
+        raise RuntimeError(f"{provider.upper()} bị từ chối yêu cầu: {exc}") from exc
+    except Exception:
+        try:
+            budget.mark_unknown(reservation)
+        except Exception:
+            pass
+        raise
+
+
+def _gemini_agrees(review: str) -> bool:
+    """Only an explicit leading agreement marker ends the review loop."""
+    first_line = str(review).strip().splitlines()[0].strip().upper() if str(review).strip() else ""
+    return first_line.startswith("[ĐỒNG Ý]")
+
+
+def run_group_turn(prompt: str, max_rounds: int = 2) -> None:
+    """GPT drafts; Gemini reviews; GPT revises, for at most two review rounds."""
+    if isinstance(max_rounds, bool) or not isinstance(max_rounds, int) or not 1 <= max_rounds <= 3:
+        raise ValueError("Số vòng phản biện phải từ 1 đến 3.")
+
+    draft, cost = ask_chatgpt()
+    add_message("GPT", draft)
+    add_message("SYSTEM", f"Chi phí ghi nhận ChatGPT: {cost:,.4f}đ.")
+
+    agreed = False
+    for round_number in range(1, max_rounds + 1):
+        review_prompt = (
+            f"YÊU CẦU GỐC CỦA ĐẠI CA:\n{prompt}\n\n"
+            f"CÂU TRẢ LỜI HIỆN TẠI CỦA CHATGPT (vòng {round_number}):\n{draft}\n\n"
+            "Hãy kiểm tra tính đúng đắn, thiếu sót và an toàn. "
+            "Nếu câu trả lời đã đủ đúng và đầy đủ, dòng đầu tiên phải là [ĐỒNG Ý], "
+            "sau đó nêu ngắn gọn lý do. Nếu còn lỗi hoặc thiếu, dòng đầu tiên phải là "
+            "[CẦN SỬA], sau đó liệt kê điểm sai/thiếu và cách sửa cụ thể. "
+            "Không được đánh dấu đồng ý chỉ vì lịch sự."
+        )
+        review, review_cost = _ask_direct_text(
+            "gemini",
+            "Bạn là Gemini, người phản biện độc lập trong Nhóm 2 thằng tay sai. "
+            "Ưu tiên sự thật, chỉ rõ điều chưa chắc chắn; không bịa nguồn.",
+            review_prompt,
+        )
+        add_message("GEMINI", review)
+        add_message("SYSTEM", f"Chi phí ghi nhận Gemini: {review_cost:,.4f}đ.")
+        if _gemini_agrees(review):
+            agreed = True
+            break
+
+        revision_prompt = (
+            f"YÊU CẦU GỐC CỦA ĐẠI CA:\n{prompt}\n\n"
+            f"BẢN TRẢ LỜI HIỆN TẠI:\n{draft}\n\n"
+            f"PHẢN BIỆN CỦA GEMINI:\n{review}\n\n"
+            "Hãy sửa câu trả lời dựa trên phản biện có căn cứ. Không mặc định Gemini luôn đúng; "
+            "nếu phản biện sai, giải thích ngắn gọn. Trả lời Đại ca bằng một bản hoàn chỉnh, "
+            "không chỉ nói về quá trình sửa."
+        )
+        draft, revision_cost = _ask_direct_text(
+            "openai",
+            SYSTEM_PROMPT + " Bạn đang sửa câu trả lời sau phản biện độc lập của Gemini.",
+            revision_prompt,
+        )
+        add_message("GPT", draft)
+        add_message("SYSTEM", f"Chi phí ghi nhận ChatGPT (chỉnh sửa): {revision_cost:,.4f}đ.")
+
+    if agreed:
+        add_message("SYSTEM", f"ChatGPT và Gemini đã thống nhất sau tối đa {round_number} vòng kiểm tra.")
+    else:
+        add_message(
+            "SYSTEM",
+            f"Hai AI chưa xác nhận thống nhất sau {max_rounds} vòng. "
+            "ChatGPT đã đưa bản chỉnh sửa mới nhất; cần kiểm chứng thêm, không coi là kết luận chắc chắn."
+        )
+
+
 def _ask_agent_with_fallback(ask_ai, provider: str, sender: str) -> None:
     """Use the cloud provider when configured; otherwise fall back to loopback AI."""
     try:
@@ -723,13 +856,28 @@ def _ai_worker() -> None:
         try:
             if prompt is None:
                 return
-            for ask_ai, provider, sender in (
-                (ask_chatgpt, "openai", "GPT"),
-                (ask_gemini, "gemini", "GEMINI"),
-            ):
-                if stop_event.is_set():
-                    break
-                _ask_agent_with_fallback(ask_ai, provider, sender)
+            if stop_event.is_set():
+                continue
+            configured = secrets_store.configured_status()
+            if configured.get("openai") and configured.get("gemini"):
+                try:
+                    run_group_turn(prompt)
+                except Exception as exc:
+                    add_message(
+                        "SYSTEM",
+                        "Quy trình phản biện GPT–Gemini chưa hoàn tất: "
+                        + str(exc)[:260]
+                        + ". Không đánh dấu thống nhất; kiểm tra /status và /budget."
+                    )
+            else:
+                add_message(
+                    "SYSTEM",
+                    "Thiếu một trong hai API key; chuyển sang chế độ trả lời riêng, "
+                    "không chạy quy trình phản biện hai AI."
+                )
+                _ask_agent_with_fallback(ask_chatgpt, "openai", "GPT")
+                if not stop_event.is_set():
+                    _ask_agent_with_fallback(ask_gemini, "gemini", "GEMINI")
         finally:
             task_queue.task_done()
 
