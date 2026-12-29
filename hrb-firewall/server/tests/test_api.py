@@ -162,11 +162,11 @@ def test_viewer_can_read_audit_but_cannot_create_admin():
         cleanup(engine, path, old)
 
 
-def test_screen_route_remains_disabled_and_scan_requires_device_auth():
+def test_screen_route_requires_request_payload_and_scan_requires_device_auth():
     client, token, engine, path, old = make_client(role="owner")
     try:
         headers = {"Authorization": "Bearer " + token}
-        assert client.post("/v1/screen-sessions", headers=headers).status_code == 501
+        assert client.post("/v1/screen-sessions", headers=headers).status_code == 422
         assert client.post("/v1/scans", headers=headers, json={}).status_code == 401
     finally:
         cleanup(engine, path, old)
