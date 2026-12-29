@@ -109,6 +109,10 @@ class MainActivity : Activity() {
                 .map { it.trim().trimEnd('.').lowercase() }
                 .filter { it.isNotBlank() }
         )
+        if (pendingBlockedDomains.isEmpty()) {
+            status.text = "Nhập ít nhất một tên miền cần chặn trước khi bật DNS Firewall."
+            return
+        }
         val permissionIntent = VpnService.prepare(this)
         if (permissionIntent != null) {
             startActivityForResult(permissionIntent, REQUEST_VPN)
