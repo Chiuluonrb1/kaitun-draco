@@ -296,7 +296,17 @@ class MainActivity : Activity() {
                                     AlertDialog.Builder(this)
                                         .setTitle("Chấp nhận phiên xem?")
                                         .setMessage("Chỉ chấp nhận nếu bạn biết và tin cậy quản trị viên đã yêu cầu. Bản hiện tại chưa truyền video.")
-                                        .setNegativeButton("Từ chối", null)
+                                        .setNegativeButton("Từ chối") { _, _ ->
+                                            executor.execute {
+                                                val declined = runCatching { HRBApiClient(url).declineScreenRequest(credential, selected) }
+                                                runOnUiThread {
+                                                    status.text = declined.fold(
+                                                        onSuccess = { "Đã từ chối và kết thúc yêu cầu xem màn hình." },
+                                                        onFailure = { "Không thể từ chối yêu cầu: \${it.message}" }
+                                                    )
+                                                }
+                                            }
+                                        }
                                         .setPositiveButton("Chấp nhận") { _, _ ->
                                             executor.execute {
                                                 val accepted = runCatching { HRBApiClient(url).acceptScreenRequest(credential, selected) }
