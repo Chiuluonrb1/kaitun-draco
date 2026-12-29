@@ -1,0 +1,87 @@
+package com.hrb.firewall
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URL
+import java.time.Instant
+
+class HRBApiClient(baseUrl: String) {
+    private val base: String = validateBaseUrl(baseUrl)
+
+    fun enroll(invite: String, deviceName: String, appVersion: String): String {
+        val response = post(
+            "/v1/devices/enroll",
+            JSONObject()
+                .put("enrollment_token", invite)
+                .put("display_name", deviceName)
+                .put("platform", "android")
+                .put("app_version", appVersion),
+            null
+        )
+        return response.getString("device_credential")
+    }
+
+    fun heartbeat(deviceCredential: String) {
+        post("/v1/device/heartbeat", JSONObject(), deviceCredential)
+    }
+
+    fun uploadDeepScan(deviceCredential: String, summary: ScanSummary) {
+        val findings = JSONArray()
+        summary.findings.forEach { finding ->
+            val reasons = JSONArray()
+            finding.reasons.forEach { reason -> reasons.put(reason) }
+            val row = JSONObject()
+                .put("package_name", finding.packageName)
+                .put("app_label", finding.appLabel.take(160))
+                .put("risk", finding.risk)
+                .put("reasons", reasons)
+            finding.apkSha256?.let { row.put("apk_sha256", it) }
+            finding.signerSha256?.let { row.put("signer_sha256", it) }
+            findings.put(row)
+        }
+        val payload = JSONObject()
+            .put("scan_type", "deep")
+            .put("engine_version", "android-static-0.1.0")
+            .put("definition_version", "local-heuristics")
+            .put("completed_at", Instant.now().toString())
+            .put("findings", findings)
+        post("/v1/scans", payload, deviceCredential)
+    }
+
+    private fun post(path: String, payload: JSONObject, bearer: String?): JSONObject {
+        val connection = URL(base + path).openConnection() as HttpURLConnection
+        connection.requestMethod = "POST"
+        connection.connectTimeout = 10_000
+        connection.readTimeout = 20_000
+        connection.doOutput = true
+        connection.setRequestProperty("Content-Type", "application/json")
+        connection.setRequestProperty("Accept", "application/json")
+        if (bearer != null) connection.setRequestProperty("Authorization", "Bearer $bearer")
+        try {
+            connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                val detail = runCatching { JSONObject(body).optString("detail") }.getOrDefault("")
+                throw IllegalStateException(if (detail.isNotBlank()) detail else "Server error HTTP $code")
+            }
+            return JSONObject(body)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun validateBaseUrl(value: String): String {
+        val uri = URI(value.trim())
+        require(uri.scheme.equals("https", ignoreCase = true)) {
+            "HRB Private Server must use HTTPS. Do not send device credentials over plain HTTP."
+        }
+        require(uri.host != null && uri.userInfo == null && uri.query == null && uri.fragment == null) {
+            "Invalid server URL"
+        }
+        return value.trim().trimEnd('/')
+    }
+}

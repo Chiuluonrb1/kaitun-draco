@@ -4,38 +4,52 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
-import android.os.Bundle
 import android.os.Build
+import android.os.Bundle
 import android.Manifest
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
+    private lateinit var serverUrl: EditText
+    private lateinit var inviteCode: EditText
+    private lateinit var deviceName: EditText
     private val executor = Executors.newSingleThreadExecutor()
+    private val tokenStore by lazy { SecureTokenStore(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
         }
+
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(32, 48, 32, 32)
+            setPadding(28, 40, 28, 28)
         }
         val title = TextView(this).apply { text = "HRB FIREWALL"; textSize = 26f }
         status = TextView(this).apply {
-            text = "Bản thử nghiệm: Deep Scan cục bộ và kiểm tra quyền chia sẻ màn hình."
-            textSize = 15f
-            setPadding(0, 24, 0, 24)
+            text = "Deep Scan cục bộ • đăng ký máy chủ riêng • chia sẻ màn hình theo quyền hệ thống."
+            textSize = 14f
+            setPadding(0, 20, 0, 20)
+        }
+        serverUrl = field("HRB Server URL (HTTPS)", "https://")
+        deviceName = field("Tên thiết bị", Build.MODEL ?: "Android device")
+        inviteCode = field("Mã đăng ký một lần", "")
+        val enroll = Button(this).apply {
+            text = "Đăng ký thiết bị với HRB Server"
+            setOnClickListener { enrollDevice() }
         }
         val scan = Button(this).apply {
-            text = "Quét ứng dụng đã cài"
+            text = "Deep Scan ứng dụng đã cài và gửi kết quả"
             setOnClickListener { runDeepScan() }
         }
         val share = Button(this).apply {
@@ -52,26 +66,73 @@ class MainActivity : Activity() {
                 status.text = "Đã gửi yêu cầu dừng chia sẻ."
             }
         }
-        listOf(title, status, scan, share, stop).forEach { view ->
+        listOf(title, status, serverUrl, deviceName, inviteCode, enroll, scan, share, stop).forEach { view ->
             layout.addView(view, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = 18
+                bottomMargin = 14
             })
         }
-        setContentView(layout)
+        setContentView(ScrollView(this).apply { addView(layout) })
+
+        val savedCredential = tokenStore.read()
+        if (savedCredential != null) {
+            status.text = "Đã có thông tin đăng ký an toàn trên máy. Nhập URL HRB Server rồi ứng dụng sẽ kiểm tra kết nối."
+        }
+    }
+
+    private fun field(hintText: String, initial: String): EditText =
+        EditText(this).apply {
+            hint = hintText
+            setText(initial)
+            textSize = 14f
+            singleLine = true
+        }
+
+    private fun enrollDevice() {
+        val url = serverUrl.text.toString().trim()
+        val invite = inviteCode.text.toString().trim()
+        val name = deviceName.text.toString().trim()
+        if (invite.isBlank() || name.isBlank()) {
+            status.text = "Nhập URL máy chủ, tên thiết bị và mã đăng ký."
+            return
+        }
+        status.text = "Đang đăng ký thiết bị..."
+        executor.execute {
+            val result = runCatching {
+                val api = HRBApiClient(url)
+                val credential = api.enroll(invite, name, BuildConfig.VERSION_NAME)
+                tokenStore.save(credential)
+                api.heartbeat(credential)
+            }
+            runOnUiThread {
+                status.text = result.fold(
+                    onSuccess = { "Đăng ký thành công. Khóa thiết bị đã lưu mã hóa bằng Android Keystore." },
+                    onFailure = { "Đăng ký thất bại: ${it.message ?: it.javaClass.simpleName}" }
+                )
+            }
+        }
     }
 
     private fun runDeepScan() {
+        val credential = tokenStore.read()
+        val url = serverUrl.text.toString().trim()
         status.text = "Đang kiểm kê và quét tĩnh APK. Có thể mất thời gian..."
         executor.execute {
-            val result = runCatching { ApkScanEngine(this).deepScanInstalledApps() }
+            val result = runCatching {
+                val summary = ApkScanEngine(this).deepScanInstalledApps()
+                if (credential != null) {
+                    HRBApiClient(url).uploadDeepScan(credential, summary)
+                }
+                summary
+            }
             runOnUiThread {
                 status.text = result.fold(
                     onSuccess = { summary ->
+                        val sent = if (credential != null) "Kết quả đã gửi về HRB Server." else "Chưa đăng ký máy chủ; kết quả chỉ xử lý cục bộ."
                         "Đã kiểm tra ${summary.scanned} ứng dụng; đọc được APK ${summary.readable}; " +
-                            "heuristic mức cao ${summary.highRisk}, mức vừa ${summary.mediumRisk}. " +
+                            "heuristic mức cao ${summary.highRisk}, mức vừa ${summary.mediumRisk}. ${sent} " +
                             "Đây không phải kết luận virus; chưa có cloud reputation/signature feed."
                     },
-                    onFailure = { "Quét không hoàn tất: ${it.javaClass.simpleName}" }
+                    onFailure = { "Quét hoặc gửi kết quả không hoàn tất: ${it.message ?: it.javaClass.simpleName}" }
                 )
             }
         }
@@ -99,5 +160,8 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    companion object { private const val REQUEST_CAPTURE = 7302; private const val REQUEST_NOTIFICATIONS = 7303 }
+    companion object {
+        private const val REQUEST_CAPTURE = 7302
+        private const val REQUEST_NOTIFICATIONS = 7303
+    }
 }

@@ -162,12 +162,12 @@ def test_viewer_can_read_audit_but_cannot_create_admin():
         cleanup(engine, path, old)
 
 
-def test_authorized_screen_and_scan_routes_are_still_disabled():
+def test_screen_route_remains_disabled_and_scan_requires_device_auth():
     client, token, engine, path, old = make_client(role="owner")
     try:
         headers = {"Authorization": "Bearer " + token}
         assert client.post("/v1/screen-sessions", headers=headers).status_code == 501
-        assert client.post("/v1/scans", headers=headers).status_code == 501
+        assert client.post("/v1/scans", headers=headers, json={}).status_code == 401
     finally:
         cleanup(engine, path, old)
 
@@ -191,6 +191,24 @@ def test_device_enrollment_token_is_single_use_and_device_credential_works():
         heartbeat = client.post("/v1/device/heartbeat", headers=device_headers)
         assert heartbeat.status_code == 200
         assert heartbeat.json()["device_id"] == enrolled["device_id"]
+        scan_response = client.post("/v1/scans", headers=device_headers, json={
+            "scan_type": "deep",
+            "engine_version": "android-static-0.1",
+            "definition_version": "local-heuristics",
+            "completed_at": datetime.now(timezone.utc).isoformat(),
+            "findings": [{
+                "package_name": "com.example.demo",
+                "app_label": "Demo",
+                "apk_sha256": "a" * 64,
+                "signer_sha256": "b" * 64,
+                "risk": "medium",
+                "reasons": ["Requests a sensitive permission"]
+            }]
+        })
+        assert scan_response.status_code == 201
+        scan_rows = client.get("/v1/devices/" + enrolled["device_id"] + "/scans", headers=admin_headers)
+        assert scan_rows.status_code == 200
+        assert scan_rows.json()[0]["summary"]["medium_risk"] == 1
         replay = client.post("/v1/devices/enroll", json={
             "enrollment_token": invite,
             "display_name": "Second Device",

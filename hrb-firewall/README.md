@@ -13,12 +13,12 @@
 
 ## Backend capabilities implemented
 - FastAPI health endpoint.
-- One-time, expiring device-enrollment invitations; device credentials are returned once and only SHA-256 digests are stored. Devices can heartbeat and admins can revoke them.
+- One-time, expiring device-enrollment invitations; device credentials are returned once and only SHA-256 digests are stored. Devices can heartbeat, upload Deep Scan summaries, and be revoked by admins.
 - Admin login, current-admin identity, logout/session revocation.
 - Owner and Super Admin admin-list access; only Owner can create or deactivate admin accounts. Viewer is read-only.
 - Admin audit-event listing with bounded pagination.
 - Security Admin and above may request future screen sessions, but session creation remains disabled pending device consent/attestation and encrypted signaling.
-- PostgreSQL schema baseline and SQLAlchemy models.
+- PostgreSQL schema baseline and SQLAlchemy models for admins, sessions, devices, enrollment invitations, audit events, and scan results.
 - Automated tests and GitHub Actions.
 
 ## Local development

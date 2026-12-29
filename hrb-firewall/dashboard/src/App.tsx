@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import { API_BASE, api, Admin, Device, AuditEvent } from "./api";
+import { API_BASE, api, Admin, Device, AuditEvent, ScanRecord } from "./api";
 
 type Identity = { id: string; email: string; role: string; mfa_enabled: boolean };
 type LoginResponse = { access_token: string; token_type: string; expires_in: string };
@@ -19,6 +19,8 @@ export default function App() {
   const [admins, setAdmins] = useState<Admin[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
   const [audit, setAudit] = useState<AuditEvent[]>([]);
+  const [scanDevice, setScanDevice] = useState<string | null>(null);
+  const [scanRows, setScanRows] = useState<ScanRecord[]>([]);
   const [newAdminEmail, setNewAdminEmail] = useState("");
   const [newAdminPassword, setNewAdminPassword] = useState("");
   const [newAdminRole, setNewAdminRole] = useState("security_admin");
@@ -103,6 +105,16 @@ export default function App() {
     finally { setBusy(false); }
   }
 
+
+
+  async function viewScans(device: Device) {
+    if (!token) return;
+    try {
+      const rows = await api<ScanRecord[]>(`/v1/devices/${device.id}/scans`, token);
+      setScanDevice(device.display_name);
+      setScanRows(rows);
+    } catch (reason) { setError((reason as Error).message); }
+  }
 
   async function resetAdminMfa(id: string) {
     if (!token || !window.confirm("Reset MFA của tài khoản này? Các phiên đăng nhập hiện tại sẽ bị thu hồi.")) return;
@@ -200,10 +212,19 @@ export default function App() {
       {canInvite && <div className="inline-action"><button onClick={createInvite} disabled={busy}>Tạo mã đăng ký thiết bị</button>
         {invite && <div className="invite"><strong>Mã chỉ hiển thị một lần · hết hạn {new Date(invite.expires_at).toLocaleTimeString()}</strong><code>{invite.enrollment_token}</code><button className="secondary" onClick={() => navigator.clipboard.writeText(invite.enrollment_token)}>Sao chép mã</button></div>}
       </div>}
-      <div className="table-wrap"><table><thead><tr><th>Tên thiết bị</th><th>Nền tảng</th><th>Phiên bản</th><th>Trạng thái</th><th>Lần cuối</th><th></th></tr></thead>
-        <tbody>{devices.map(device => <tr key={device.id}><td>{device.display_name}</td><td>{device.platform}</td><td>{device.app_version || "—"}</td><td><span className={device.status === "active" ? "status active" : "status"}>{device.status}</span></td><td>{device.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : "Chưa kết nối"}</td><td>{canRevoke && device.status === "active" && <button className="danger" onClick={() => revokeDevice(device.id)}>Thu hồi</button>}</td></tr>)}
-        {devices.length === 0 && <tr><td colSpan={6} className="empty">Chưa có thiết bị.</td></tr>}</tbody>
+      <div className="table-wrap"><table><thead><tr><th>Tên thiết bị</th><th>Nền tảng</th><th>Phiên bản</th><th>Trạng thái</th><th>Lần cuối</th><th>Quét</th><th></th></tr></thead>
+        <tbody>{devices.map(device => <tr key={device.id}><td>{device.display_name}</td><td>{device.platform}</td><td>{device.app_version || "—"}</td><td><span className={device.status === "active" ? "status active" : "status"}>{device.status}</span></td><td>{device.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : "Chưa kết nối"}</td><td><button className="secondary" onClick={() => viewScans(device)}>Xem</button></td><td>{canRevoke && device.status === "active" && <button className="danger" onClick={() => revokeDevice(device.id)}>Thu hồi</button>}</td></tr>)}
+        {devices.length === 0 && <tr><td colSpan={7} className="empty">Chưa có thiết bị.</td></tr>}</tbody>
       </table></div>
+
+      {scanDevice && <div className="scan-results">
+        <div className="panel-head"><div><h2>Kết quả Deep Scan · {scanDevice}</h2><p>Chỉ là kết quả kiểm tra tĩnh/heuristic, không phải xác nhận virus.</p></div><button className="secondary" onClick={() => { setScanDevice(null); setScanRows([]); }}>Đóng</button></div>
+        {scanRows.length === 0 ? <p>Thiết bị chưa gửi kết quả quét.</p> : scanRows.map(row => <div className="scan-row" key={row.id}>
+          <strong>{row.scan_type} · {new Date(row.completed_at).toLocaleString()}</strong>
+          <span>Đã kiểm tra: {row.summary.scanned} · Nguy cơ cao: {row.summary.high_risk} · Vừa: {row.summary.medium_risk} · Một phần: {row.summary.partial}</span>
+          <small>Engine {row.engine_version} · {row.definition_version}</small>
+        </div>)}
+      </div>}
     </section>
 
     {isOwner && <section className="panel">

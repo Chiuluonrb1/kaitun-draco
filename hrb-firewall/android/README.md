@@ -4,6 +4,8 @@ Target: Kotlin, Android 11+ (minSdk 30), compile SDK 35.
 
 ## Implemented in this source milestone
 - Native Android application entry point and Gradle project.
+- One-time device enrollment with HTTPS-only API client and bearer credential encrypted in Android Keystore (AES-GCM).
+- Device heartbeat and upload of local Deep Scan summaries to the private server.
 - Local installed-package inventory and static APK checks: SHA-256 of readable APKs, signing-certificate digest where available, requested-permission heuristics, and partial/unreadable status.
 - User-started MediaProjection permission flow with persistent foreground notification and immediate stop handling.
 - The MediaProjection test service discards frames locally. **It does not send or save screen images and is not yet a remote live-view feature.**
@@ -11,7 +13,7 @@ Target: Kotlin, Android 11+ (minSdk 30), compile SDK 35.
 ## Not yet implemented
 - VPNService packet processing/forwarding and firewall rules. The app deliberately does not establish a dummy VPN that would break internet connectivity.
 - Signed malware definition updates, cloud reputation, behavioral monitoring, quarantine, or a claim of complete malware detection.
-- Secure device enrollment client integration and WebRTC streaming.
+- Remote screen/WebRTC streaming and VPNService packet processing/forwarding.
 - App signing, release APK, and physical-device QA.
 
 ## Important Android limits

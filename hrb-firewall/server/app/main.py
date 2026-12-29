@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import current_admin, current_device, get_db, require_roles
 from app.config import settings
-from app.database import Admin, AdminSession, AuditEvent, Device, EnrollmentToken, LoginAttempt, init_db
+from app.database import Admin, AdminSession, AuditEvent, Device, EnrollmentToken, LoginAttempt, ScanResult, init_db
 from app.policy import Role
 from app.security import decrypt_mfa_secret, encrypt_mfa_secret, generate_totp_secret, hash_password, issue_access_token, verify_access_token, verify_password, verify_totp
 
@@ -67,6 +67,23 @@ class DeviceEnrollRequest(BaseModel):
     display_name: str = Field(min_length=1, max_length=120)
     platform: Literal["android", "ios"]
     app_version: str | None = Field(default=None, max_length=40)
+
+
+class ScanFindingPayload(BaseModel):
+    package_name: str = Field(min_length=1, max_length=255)
+    app_label: str = Field(min_length=1, max_length=160)
+    apk_sha256: str | None = Field(default=None, pattern=r"^[a-fA-F0-9]{64}$")
+    signer_sha256: str | None = Field(default=None, pattern=r"^[a-fA-F0-9]{64}$")
+    risk: Literal["low", "medium", "high", "unknown"]
+    reasons: list[str] = Field(default_factory=list, max_length=20)
+
+
+class ScanSubmission(BaseModel):
+    scan_type: Literal["quick", "deep"]
+    engine_version: str = Field(min_length=1, max_length=40)
+    definition_version: str = Field(default="local-heuristics", max_length=40)
+    completed_at: datetime
+    findings: list[ScanFindingPayload] = Field(max_length=5000)
 
 
 @app.on_event("startup")
@@ -415,11 +432,51 @@ def create_screen_session(
     )
 
 
-@app.post("/v1/scans", tags=["scanning"])
+@app.post("/v1/scans", status_code=201, tags=["scanning"])
 def submit_scan(
-    admin: Admin = Depends(require_roles(Role.OWNER, Role.SUPER_ADMIN, Role.SECURITY_ADMIN)),
-) -> None:
-    raise HTTPException(
-        status_code=501,
-        detail="Scan ingestion remains disabled until authenticated device enrollment and signed scan-result validation are implemented.",
+    request: ScanSubmission,
+    device: Device = Depends(current_device),
+    db: Session = Depends(get_db),
+) -> dict[str, str | int]:
+    summary = {
+        "scanned": len(request.findings),
+        "high_risk": sum(1 for item in request.findings if item.risk == "high"),
+        "medium_risk": sum(1 for item in request.findings if item.risk == "medium"),
+        "partial": sum(1 for item in request.findings if item.apk_sha256 is None),
+        "findings": [item.model_dump() for item in request.findings],
+    }
+    result = ScanResult(
+        id=str(uuid.uuid4()),
+        device_id=device.id,
+        scan_type=request.scan_type,
+        engine_version=request.engine_version,
+        definition_version=request.definition_version,
+        summary=summary,
+        completed_at=request.completed_at,
     )
+    db.add(result)
+    db.add(AuditEvent(event_type="device.scan_received", outcome="success", details={"device_id": device.id, "scan_id": result.id, "scan_type": request.scan_type}))
+    db.commit()
+    return {"scan_id": result.id, "device_id": device.id, "status": "received", "scanned": len(request.findings)}
+
+
+@app.get("/v1/devices/{device_id}/scans", tags=["scanning"])
+def list_device_scans(
+    device_id: str,
+    limit: int = 20,
+    admin: Admin = Depends(require_roles(Role.OWNER, Role.SUPER_ADMIN, Role.SECURITY_ADMIN, Role.VIEWER)),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    if db.get(Device, device_id) is None:
+        raise HTTPException(status_code=404, detail="Device not found")
+    bounded_limit = max(1, min(limit, 100))
+    results = db.scalars(
+        select(ScanResult).where(ScanResult.device_id == device_id)
+        .order_by(ScanResult.completed_at.desc()).limit(bounded_limit)
+    ).all()
+    return [
+        {"id": item.id, "scan_type": item.scan_type, "engine_version": item.engine_version,
+         "definition_version": item.definition_version, "summary": item.summary,
+         "completed_at": item.completed_at.isoformat(), "received_at": item.received_at.isoformat()}
+        for item in results
+    ]

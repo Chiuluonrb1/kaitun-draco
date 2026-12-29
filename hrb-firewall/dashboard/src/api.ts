@@ -25,3 +25,9 @@ export type AuditEvent = {
   id: number; actor_admin_id: number | null; event_type: string; outcome: string;
   details: Record<string, unknown>; created_at: string;
 };
+
+export type ScanRecord = {
+  id: string; scan_type: string; engine_version: string; definition_version: string;
+  summary: { scanned: number; high_risk: number; medium_risk: number; partial: number };
+  completed_at: string; received_at: string;
+};

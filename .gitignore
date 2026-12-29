@@ -5,3 +5,9 @@ hrb-firewall/server/.venv/
 __pycache__/
 .pytest_cache/
 *.py[cod]
+node_modules/
+dist/
+.gradle/
+**/build/
+DerivedData/
+*.xcuserstate
