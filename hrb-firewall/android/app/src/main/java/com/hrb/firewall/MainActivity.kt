@@ -302,7 +302,7 @@ class MainActivity : Activity() {
                                                 runOnUiThread {
                                                     status.text = declined.fold(
                                                         onSuccess = { "Đã từ chối và kết thúc yêu cầu xem màn hình." },
-                                                        onFailure = { "Không thể từ chối yêu cầu: \${it.message}" }
+                                                        onFailure = { "Không thể từ chối yêu cầu: ${it.message}" }
                                                     )
                                                 }
                                             }
