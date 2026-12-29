@@ -154,3 +154,13 @@ def test_viewer_can_read_audit_but_cannot_create_admin():
         assert response.status_code == 403
     finally:
         cleanup(engine, path, old)
+
+
+def test_authorized_screen_and_scan_routes_are_still_disabled():
+    client, token, engine, path, old = make_client(role="owner")
+    try:
+        headers = {"Authorization": "Bearer " + token}
+        assert client.post("/v1/screen-sessions", headers=headers).status_code == 501
+        assert client.post("/v1/scans", headers=headers).status_code == 501
+    finally:
+        cleanup(engine, path, old)
