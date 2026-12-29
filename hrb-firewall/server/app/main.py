@@ -663,14 +663,26 @@ def create_device_ticket(
 
 
 @app.get("/v1/screen-sessions", tags=["screen"])
-def list_screen_sessions(
+async def list_screen_sessions(
     admin: Admin = Depends(require_roles(Role.OWNER, Role.SUPER_ADMIN, Role.SECURITY_ADMIN, Role.VIEWER)),
     db: Session = Depends(get_db),
 ) -> list[dict[str, str]]:
     sessions = db.scalars(select(ScreenSession).order_by(ScreenSession.created_at.desc()).limit(100)).all()
+    now = datetime.now(timezone.utc)
+    changed: list[tuple[str, str]] = []
     output = []
     for item in sessions:
         device = db.get(Device, item.device_id)
+        if item.state in {"requested", "active"}:
+            consent = db.get(ScreenConsent, item.consent_id)
+            if device is None or device.revoked_at is not None or consent is None or consent.revoked_at is not None:
+                item.state = "revoked"
+                item.ended_at = now
+                changed.append((item.id, "consent_or_device_revoked"))
+            elif consent.expires_at.replace(tzinfo=timezone.utc) <= now:
+                item.state = "expired"
+                item.ended_at = now
+                changed.append((item.id, "consent_expired"))
         output.append({
             "session_id": item.id,
             "device_id": item.device_id,
@@ -680,6 +692,10 @@ def list_screen_sessions(
             "started_at": item.started_at.isoformat() if item.started_at else "",
             "ended_at": item.ended_at.isoformat() if item.ended_at else "",
         })
+    if changed:
+        db.commit()
+        for session_id, reason in changed:
+            await _terminate_screen_connections(session_id, reason)
     return output
 
 
