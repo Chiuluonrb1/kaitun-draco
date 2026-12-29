@@ -388,9 +388,9 @@ class GPTGeminiDebateTests(unittest.TestCase):
             ("[ĐỒNG Ý] Bản GPT đã đủ và đúng.", 0.02),
             ("[ĐỒNG Ý] Bản Gemini đã đúng.", 0.02),
         ]
-        with patch.object(room, "ask_chatgpt", return_value=("Bản GPT.", 0.01)), \\
-             patch.object(room, "ask_gemini", return_value=("Bản Gemini.", 0.01)), \\
-             patch.object(room, "_ask_direct_text", side_effect=direct_results) as direct, \\
+        with patch.object(room, "ask_chatgpt", return_value=("Bản GPT.", 0.01)), \
+             patch.object(room, "ask_gemini", return_value=("Bản Gemini.", 0.01)), \
+             patch.object(room, "_ask_direct_text", side_effect=direct_results) as direct, \
              patch.object(room, "add_message") as add:
             room.run_group_turn("Câu hỏi cần kiểm tra.", max_rounds=3)
         self.assertEqual(direct.call_count, 6)
