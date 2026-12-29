@@ -1,16 +1,23 @@
-# HRB Firewall — backend foundation
+# HRB Firewall — development project
 
-Status: **development scaffold**, not a production firewall or antivirus.
+**Current stage:** authenticated backend foundation. Not yet a production firewall, antivirus, or installable mobile app.
 
-## Product decisions
+## Fixed product decisions
 - Deep Scan; Multi Admin; Android + iOS + HRB Private Server.
 - Roles: Owner, Super Admin, Security Admin, Viewer, Device User.
+- Admin login uses scrypt password hashes, short-lived signed access tokens, server-side session records, logout revocation, and temporary lockout after repeated failed attempts.
+- Owner bootstrap is a local CLI operation only; there is no public first-admin registration endpoint.
 - Screen sharing is opt-in and must be started by the device user through Android MediaProjection or iOS ReplayKit. Admin role alone never grants capture permission.
 - Android VPNService and iOS Network Extension are platform-specific; iOS entitlements require Apple's approval.
 - iOS apps cannot generally scan other apps' private files. No universal device-wide scan claim.
 
-## Current milestone
-This directory establishes a small FastAPI service, environment validation, role policy primitives, health endpoint, and automated tests. Sensitive operations remain disabled until persistent identity, token lifecycle, device attestation, rate limiting, and security review are implemented.
+## Backend capabilities implemented
+- FastAPI health endpoint.
+- Admin login, current-admin identity, logout/session revocation.
+- Owner and Super Admin admin-list access; Viewer is read-only.
+- Security Admin and above may request future screen sessions, but session creation remains disabled pending device consent/attestation and encrypted signaling.
+- PostgreSQL schema baseline and SQLAlchemy models.
+- Automated tests and GitHub Actions.
 
 ## Local development
 Python 3.11+:
@@ -22,17 +29,22 @@ pip install -r requirements.txt
 pytest -q
 uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
-The service binds to localhost by default. Docker Compose binds the API to localhost and does not publish PostgreSQL or Redis ports.
+Copy `.env.example` to `.env` inside `hrb-firewall/server`. Set a random `HRB_JWT_SECRET` of at least 32 bytes. For Docker Compose, copy the repository-root `.env.example` to `.env` and set a long random `POSTGRES_PASSWORD`.
 
-## Configuration
-Copy `.env.example` to `.env` and replace every placeholder before deployment. Never commit secrets. Production must use TLS at the reverse proxy, managed secret storage, PostgreSQL, backups, MFA, rate limiting, dependency scanning, and an independent security review.
+Create the first Owner from a trusted local shell:
+```sh
+HRB_ALLOW_OWNER_BOOTSTRAP=1 python -m app.bootstrap_owner
+```
+The operation refuses to run unless explicitly enabled and refuses if any admin already exists. Disable the flag after bootstrap. Never expose this command through a web route.
+
+Docker Compose binds the API to localhost and does not publish PostgreSQL or Redis ports.
 
 ## Planned milestones
-1. Persistent identity, Owner bootstrap, MFA, session revocation.
+1. Complete persistent identity, MFA enrollment/recovery, admin lifecycle and audit integrity.
 2. Device enrollment with one-time hashed credentials and device attestation.
-3. Android scan engine and VPNService integration.
+3. Android Deep Scan engine and VPNService integration.
 4. Android MediaProjection consent flow and encrypted WebRTC signaling.
-5. Dashboard with RBAC and immutable audit trail.
+5. Dashboard with RBAC and audit review.
 6. iOS ReplayKit and eligible Network Extension integration.
 7. Threat intelligence updates, signed scan definitions, and security testing.
 

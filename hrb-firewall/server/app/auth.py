@@ -1,11 +1,13 @@
+from datetime import datetime, timezone
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.database import Admin, SessionLocal
-from app.security import verify_access_token
+from app.database import Admin, AdminSession, SessionLocal
 from app.policy import Role
+from app.security import verify_access_token
 
 bearer = HTTPBearer(auto_error=False)
 
@@ -29,10 +31,15 @@ def current_admin(
         raise HTTPException(status_code=401, detail="Invalid or expired access token")
     try:
         admin_id = int(claims["sub"])
+        jti = claims["jti"]
     except (KeyError, ValueError, TypeError):
         raise HTTPException(status_code=401, detail="Invalid access token subject")
+    session = db.scalar(select(AdminSession).where(AdminSession.jti == jti))
+    now = datetime.now(timezone.utc)
+    if session is None or session.revoked_at is not None or session.expires_at.replace(tzinfo=timezone.utc) <= now:
+        raise HTTPException(status_code=401, detail="Session is revoked or expired")
     admin = db.get(Admin, admin_id)
-    if admin is None or not admin.active or admin.role != claims.get("role"):
+    if session.admin_id != admin_id or admin is None or not admin.active or admin.role != claims.get("role"):
         raise HTTPException(status_code=401, detail="Admin account is inactive or changed")
     return admin
 

@@ -1,5 +1,6 @@
 import os
 import tempfile
+from datetime import datetime, timezone
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -8,8 +9,8 @@ from sqlalchemy.orm import sessionmaker
 from app import main
 from app.auth import get_db
 from app.config import settings
-from app.database import Admin, Base
-from app.security import hash_password, issue_access_token
+from app.database import Admin, AdminSession, Base
+from app.security import hash_password, issue_access_token, verify_access_token
 
 
 def make_client(role="owner", active=True):
@@ -36,21 +37,37 @@ def make_client(role="owner", active=True):
     old_secret = settings.jwt_secret
     settings.jwt_secret = "test-secret-that-is-long-enough-for-hmac-256"
     token = issue_access_token(str(admin_id), role, settings.jwt_secret)
+    claims = verify_access_token(token, settings.jwt_secret)
+    db = factory()
+    db.add(AdminSession(
+        jti=claims["jti"],
+        admin_id=admin_id,
+        expires_at=datetime.fromtimestamp(claims["exp"], timezone.utc),
+    ))
+    db.commit()
+    db.close()
     client = TestClient(main.app)
     return client, token, engine, path, old_secret
 
 
+def cleanup(engine, path, old_secret):
+    main.app.dependency_overrides.clear()
+    settings.jwt_secret = old_secret
+    engine.dispose()
+    os.unlink(path)
+
+
 def test_login_and_me():
-    client, token, engine, path, old = make_client()
+    client, _, engine, path, old = make_client()
     try:
         response = client.post("/v1/auth/login", json={"email": "test@example.com", "password": "A-long-unique-passphrase-42"})
         assert response.status_code == 200
-        assert client.get("/v1/admin/me", headers={"Authorization": "Bearer " + token}).json()["role"] == "owner"
+        token = response.json()["access_token"]
+        me = client.get("/v1/admin/me", headers={"Authorization": "Bearer " + token})
+        assert me.status_code == 200
+        assert me.json()["role"] == "owner"
     finally:
-        main.app.dependency_overrides.clear()
-        settings.jwt_secret = old
-        engine.dispose()
-        os.unlink(path)
+        cleanup(engine, path, old)
 
 
 def test_viewer_cannot_list_admins_or_start_screen_session():
@@ -60,10 +77,7 @@ def test_viewer_cannot_list_admins_or_start_screen_session():
         assert client.get("/v1/admins", headers=headers).status_code == 403
         assert client.post("/v1/screen-sessions", headers=headers).status_code == 403
     finally:
-        main.app.dependency_overrides.clear()
-        settings.jwt_secret = old
-        engine.dispose()
-        os.unlink(path)
+        cleanup(engine, path, old)
 
 
 def test_missing_token_rejected():
@@ -71,7 +85,25 @@ def test_missing_token_rejected():
     try:
         assert client.get("/v1/admin/me").status_code == 401
     finally:
-        main.app.dependency_overrides.clear()
-        settings.jwt_secret = old
-        engine.dispose()
-        os.unlink(path)
+        cleanup(engine, path, old)
+
+
+def test_logout_revokes_access_token():
+    client, token, engine, path, old = make_client()
+    try:
+        headers = {"Authorization": "Bearer " + token}
+        assert client.post("/v1/auth/logout", headers=headers).status_code == 200
+        assert client.get("/v1/admin/me", headers=headers).status_code == 401
+    finally:
+        cleanup(engine, path, old)
+
+
+def test_five_failed_logins_trigger_temporary_lockout():
+    client, _, engine, path, old = make_client()
+    try:
+        payload = {"email": "test@example.com", "password": "not-the-right-password"}
+        for _ in range(5):
+            assert client.post("/v1/auth/login", json=payload).status_code == 401
+        assert client.post("/v1/auth/login", json=payload).status_code == 429
+    finally:
+        cleanup(engine, path, old)

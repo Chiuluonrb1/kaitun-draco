@@ -1,14 +1,32 @@
--- PostgreSQL baseline schema. Apply only after reviewing for the target deployment.
+-- PostgreSQL baseline schema. Apply after reviewing target deployment settings.
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 CREATE TABLE admins (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    email TEXT NOT NULL UNIQUE,
-    password_hash TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('owner','super_admin','security_admin','viewer')),
+    id BIGSERIAL PRIMARY KEY,
+    email VARCHAR(320) NOT NULL UNIQUE,
+    password_hash VARCHAR(512) NOT NULL,
+    role VARCHAR(32) NOT NULL CHECK (role IN ('owner','super_admin','security_admin','viewer')),
+    mfa_secret VARCHAR(128),
     mfa_enabled BOOLEAN NOT NULL DEFAULT FALSE,
     active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE admin_sessions (
+    id BIGSERIAL PRIMARY KEY,
+    jti VARCHAR(128) NOT NULL UNIQUE,
+    admin_id BIGINT NOT NULL REFERENCES admins(id),
+    expires_at TIMESTAMPTZ NOT NULL,
+    revoked_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX admin_sessions_admin_id_idx ON admin_sessions(admin_id);
+
+CREATE TABLE login_attempts (
+    email VARCHAR(320) PRIMARY KEY,
+    failed_count INTEGER NOT NULL DEFAULT 0,
+    window_started_at TIMESTAMPTZ NOT NULL,
+    locked_until TIMESTAMPTZ
 );
 
 CREATE TABLE devices (
@@ -26,15 +44,15 @@ CREATE TABLE devices (
 CREATE TABLE enrollment_tokens (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     token_digest TEXT NOT NULL UNIQUE,
-    created_by UUID NOT NULL REFERENCES admins(id),
+    created_by BIGINT NOT NULL REFERENCES admins(id),
     expires_at TIMESTAMPTZ NOT NULL,
     used_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE TABLE audit_events (
-    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    actor_admin_id UUID REFERENCES admins(id),
+    id BIGSERIAL PRIMARY KEY,
+    actor_admin_id BIGINT REFERENCES admins(id),
     device_id UUID REFERENCES devices(id),
     event_type TEXT NOT NULL,
     outcome TEXT NOT NULL CHECK (outcome IN ('success','denied','failure')),
@@ -69,7 +87,7 @@ CREATE TABLE screen_consents (
 CREATE TABLE screen_sessions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     device_id UUID NOT NULL REFERENCES devices(id),
-    admin_id UUID NOT NULL REFERENCES admins(id),
+    admin_id BIGINT NOT NULL REFERENCES admins(id),
     consent_id UUID NOT NULL REFERENCES screen_consents(id),
     state TEXT NOT NULL CHECK (state IN ('requested','active','ended','revoked','expired')),
     started_at TIMESTAMPTZ,
@@ -79,5 +97,5 @@ CREATE TABLE screen_sessions (
 );
 CREATE INDEX screen_sessions_device_created_idx ON screen_sessions(device_id, created_at DESC);
 
--- Store no screenshots or video segments in these tables. Stream media must remain
--- end-to-end encrypted and be delivered only during a currently valid OS consent.
+-- Stream media is not stored in these tables. Future streams must be end-to-end
+-- encrypted and available only while a current OS-level consent remains valid.
