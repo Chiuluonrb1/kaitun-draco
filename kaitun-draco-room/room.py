@@ -1486,9 +1486,9 @@ def _export_termux_source_zip() -> None:
             return
         add_message(
             "FILE_OUT",
-            f"{target.name}\\nĐã xuất {count} tệp mã nguồn ({total_bytes // 1024} KB). "
+            f"{target.name}\nĐã xuất {count} tệp mã nguồn ({total_bytes // 1024} KB). "
             f"Đã loại trừ khóa bí mật, dữ liệu chat, log và thư mục phụ thuộc. "
-            f"Bỏ qua {skipped_large} tệp quá lớn.\\nVị trí: {target}"
+            f"Bỏ qua {skipped_large} tệp quá lớn.\nVị trí: {target}"
         )
     except (OSError, zipfile.BadZipFile, RuntimeError) as exc:
         try:
