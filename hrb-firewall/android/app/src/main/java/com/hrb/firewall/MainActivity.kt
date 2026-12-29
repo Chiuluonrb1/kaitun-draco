@@ -18,6 +18,8 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import java.util.UUID
+import java.time.Instant
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
@@ -99,6 +101,10 @@ class MainActivity : Activity() {
                 startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_CAPTURE)
             }
         }
+        val checkScreenRequests = Button(this).apply {
+            text = "Kiểm tra yêu cầu xem màn hình"
+            setOnClickListener { checkPendingScreenRequests() }
+        }
         val stop = Button(this).apply {
             text = "Dừng chia sẻ màn hình"
             setOnClickListener {
@@ -106,7 +112,7 @@ class MainActivity : Activity() {
                 status.text = "Đã gửi yêu cầu dừng chia sẻ."
             }
         }
-        listOf(title, status, serverUrl, deviceName, inviteCode, enroll, revokeDeviceButton, uploadScanResults, scan, scanApk, blockedDomains, startDns, stopDns, share, stop).forEach { view ->
+        listOf(title, status, serverUrl, deviceName, inviteCode, enroll, revokeDeviceButton, uploadScanResults, scan, scanApk, blockedDomains, startDns, stopDns, share, checkScreenRequests, stop).forEach { view ->
             layout.addView(view, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = 14
             })
@@ -248,6 +254,73 @@ class MainActivity : Activity() {
         }
     }
 
+
+
+    private fun startLocalCapture(
+        resultCode: Int,
+        data: Intent,
+        server: String?,
+        credential: String?,
+        sessionRef: String?
+    ) {
+        val service = Intent(this, ScreenCaptureService::class.java).apply {
+            putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, resultCode)
+            putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, data)
+            putExtra(ScreenCaptureService.EXTRA_SERVER_URL, server)
+            putExtra(ScreenCaptureService.EXTRA_DEVICE_CREDENTIAL, credential)
+            putExtra(ScreenCaptureService.EXTRA_SESSION_REF, sessionRef)
+        }
+        startForegroundService(service)
+    }
+
+    private fun checkPendingScreenRequests() {
+        val credential = tokenStore.read()
+        if (credential == null) {
+            status.text = "Thiết bị chưa đăng ký với HRB Server."
+            return
+        }
+        val url = serverUrl.text.toString().trim()
+        status.text = "Đang kiểm tra yêu cầu xem màn hình..."
+        executor.execute {
+            val result = runCatching { HRBApiClient(url).pendingScreenRequests(credential) }
+            runOnUiThread {
+                result.fold(
+                    onSuccess = { requests ->
+                        if (requests.isEmpty()) {
+                            status.text = "Không có yêu cầu xem màn hình đang chờ."
+                        } else {
+                            val labels = requests.map { (id, requested) -> "$id • $requested" }.toTypedArray()
+                            AlertDialog.Builder(this)
+                                .setTitle("Yêu cầu xem màn hình")
+                                .setItems(labels) { _, index ->
+                                    val selected = requests[index].first
+                                    AlertDialog.Builder(this)
+                                        .setTitle("Chấp nhận phiên xem?")
+                                        .setMessage("Chỉ chấp nhận nếu bạn biết và tin cậy quản trị viên đã yêu cầu. Bản hiện tại chưa truyền video.")
+                                        .setNegativeButton("Từ chối", null)
+                                        .setPositiveButton("Chấp nhận") { _, _ ->
+                                            executor.execute {
+                                                val accepted = runCatching { HRBApiClient(url).acceptScreenRequest(credential, selected) }
+                                                runOnUiThread {
+                                                    status.text = accepted.fold(
+                                                        onSuccess = { "Đã chấp nhận yêu cầu. Phiên mới chỉ bật control-plane; chưa có video trực tiếp." },
+                                                        onFailure = { "Không thể chấp nhận: ${it.message}" }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        .show()
+                                }
+                                .setNegativeButton("Đóng", null)
+                                .show()
+                        }
+                    },
+                    onFailure = { status.text = "Không kiểm tra được yêu cầu: ${it.message}" }
+                )
+            }
+        }
+    }
+
     private fun runDeepScan() {
         val credential = tokenStore.read()
         val upload = uploadScanResults.isChecked
@@ -293,12 +366,32 @@ class MainActivity : Activity() {
         }
         if (requestCode == REQUEST_CAPTURE) {
             if (resultCode == RESULT_OK && data != null) {
-                val service = Intent(this, ScreenCaptureService::class.java).apply {
-                    putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, resultCode)
-                    putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, data)
+                val credential = tokenStore.read()
+                val url = serverUrl.text.toString().trim()
+                if (credential == null) {
+                    startLocalCapture(resultCode, data, null, null, null)
+                    status.text = "OS đã cấp quyền. Capture chỉ chạy tại máy; chưa đăng ký consent máy chủ và không truyền video."
+                } else {
+                    val sessionRef = UUID.randomUUID().toString()
+                    val expiry = Instant.now().plusSeconds(600)
+                    status.text = "Đang đăng ký consent màn hình với HRB Server..."
+                    executor.execute {
+                        val registered = runCatching {
+                            HRBApiClient(url).registerScreenConsent(credential, sessionRef, expiry)
+                        }
+                        runOnUiThread {
+                            registered.fold(
+                                onSuccess = {
+                                    startLocalCapture(resultCode, data, url, credential, sessionRef)
+                                    status.text = "Đã đăng ký consent 10 phút. Capture hiện chỉ kiểm tra tại máy; chưa truyền video."
+                                },
+                                onFailure = {
+                                    status.text = "Không đăng ký được consent máy chủ; capture không khởi động: ${it.message}"
+                                }
+                            )
+                        }
+                    }
                 }
-                startForegroundService(service)
-                status.text = "Quyền hệ thống đã cấp. Phiên thử nghiệm chỉ kiểm tra capture tại máy; chưa truyền hình ảnh tới máy chủ."
             } else {
                 status.text = "Không có quyền chia sẻ màn hình. Không có dữ liệu màn hình nào được thu."
             }

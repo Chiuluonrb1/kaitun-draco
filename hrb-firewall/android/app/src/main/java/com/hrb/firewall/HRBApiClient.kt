@@ -40,6 +40,31 @@ class HRBApiClient(baseUrl: String) {
         }
     }
 
+
+    fun registerScreenConsent(deviceCredential: String, sessionRef: String, expiresAt: Instant) {
+        post("/v1/device/screen-consents", JSONObject()
+            .put("platform_session_ref", sessionRef)
+            .put("expires_at", expiresAt.toString()), deviceCredential)
+    }
+
+    fun revokeScreenConsent(deviceCredential: String, sessionRef: String) {
+        delete("/v1/device/screen-consents/$sessionRef", deviceCredential)
+    }
+
+    fun pendingScreenRequests(deviceCredential: String): List<Pair<String, String>> {
+        val rows = getArray("/v1/device/screen-sessions", deviceCredential)
+        return (0 until rows.length()).mapNotNull { index ->
+            val row = rows.optJSONObject(index) ?: return@mapNotNull null
+            val id = row.optString("session_id")
+            val requested = row.optString("requested_at")
+            if (id.isBlank()) null else id to requested
+        }
+    }
+
+    fun acceptScreenRequest(deviceCredential: String, sessionId: String) {
+        post("/v1/device/screen-sessions/$sessionId/accept", JSONObject(), deviceCredential)
+    }
+
     fun uploadDeepScan(deviceCredential: String, summary: ScanSummary) {
         val findings = JSONArray()
         summary.findings.forEach { finding ->
@@ -67,6 +92,49 @@ class HRBApiClient(baseUrl: String) {
     private fun get(path: String, bearer: String): JSONObject {
         val connection = URL(base + path).openConnection() as HttpURLConnection
         connection.requestMethod = "GET"
+        connection.connectTimeout = 10_000
+        connection.readTimeout = 10_000
+        connection.setRequestProperty("Accept", "application/json")
+        connection.setRequestProperty("Authorization", "Bearer $bearer")
+        try {
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                val detail = runCatching { JSONObject(body).optString("detail") }.getOrDefault("")
+                throw IllegalStateException(if (detail.isNotBlank()) detail else "Server error HTTP $code")
+            }
+            return JSONObject(body)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+
+    private fun getArray(path: String, bearer: String): JSONArray {
+        val connection = URL(base + path).openConnection() as HttpURLConnection
+        connection.requestMethod = "GET"
+        connection.connectTimeout = 10_000
+        connection.readTimeout = 10_000
+        connection.setRequestProperty("Accept", "application/json")
+        connection.setRequestProperty("Authorization", "Bearer $bearer")
+        try {
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                val detail = runCatching { JSONObject(body).optString("detail") }.getOrDefault("")
+                throw IllegalStateException(if (detail.isNotBlank()) detail else "Server error HTTP $code")
+            }
+            return JSONArray(body)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun delete(path: String, bearer: String): JSONObject {
+        val connection = URL(base + path).openConnection() as HttpURLConnection
+        connection.requestMethod = "DELETE"
         connection.connectTimeout = 10_000
         connection.readTimeout = 10_000
         connection.setRequestProperty("Accept", "application/json")

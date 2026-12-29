@@ -17,12 +17,19 @@ import android.os.Build
 import android.os.IBinder
 import android.util.DisplayMetrics
 import android.view.WindowManager
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Consent/foreground-service foundation only. Frames are discarded locally; no media is uploaded or persisted. */
 class ScreenCaptureService : Service() {
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
     private var reader: ImageReader? = null
+    private val revokeExecutor = Executors.newSingleThreadExecutor()
+    private val consentRevoked = AtomicBoolean(false)
+    private var serverUrl: String? = null
+    private var deviceCredential: String? = null
+    private var sessionRef: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -31,6 +38,9 @@ class ScreenCaptureService : Service() {
             stopCapture()
             return START_NOT_STICKY
         }
+        serverUrl = intent?.getStringExtra(EXTRA_SERVER_URL)
+        deviceCredential = intent?.getStringExtra(EXTRA_DEVICE_CREDENTIAL)
+        sessionRef = intent?.getStringExtra(EXTRA_SESSION_REF)
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
         val data = if (Build.VERSION.SDK_INT >= 33) {
             intent?.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
@@ -92,15 +102,29 @@ class ScreenCaptureService : Service() {
         reader?.close()
         reader = null
         if (stopProjection) activeProjection?.stop()
+        revokeServerConsent()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
+    private fun revokeServerConsent() {
+        val url = serverUrl
+        val credential = deviceCredential
+        val reference = sessionRef
+        if (url.isNullOrBlank() || credential.isNullOrBlank() || reference.isNullOrBlank()) return
+        if (!consentRevoked.compareAndSet(false, true)) return
+        revokeExecutor.execute {
+            runCatching { HRBApiClient(url).revokeScreenConsent(credential, reference) }
+        }
+    }
+
     override fun onDestroy() {
+        revokeServerConsent()
         display?.release()
         reader?.close()
         projection?.stop()
         projection = null
+        revokeExecutor.shutdown()
         super.onDestroy()
     }
 
@@ -108,6 +132,9 @@ class ScreenCaptureService : Service() {
         const val ACTION_STOP = "com.hrb.firewall.STOP_CAPTURE"
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
+        const val EXTRA_SERVER_URL = "server_url"
+        const val EXTRA_DEVICE_CREDENTIAL = "device_credential"
+        const val EXTRA_SESSION_REF = "session_ref"
         private const val NOTIFICATION_ID = 7301
     }
 }
