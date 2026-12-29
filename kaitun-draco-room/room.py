@@ -146,8 +146,8 @@ def display_name(sender: str) -> str:
         "YOU": "Đại ca có việc cần nhờ",
         "GPT": "ChatGPT",
         "GEMINI": "Gemini",
-        "GPT_LOCAL": "ChatGPT · MÔ HÌNH CỤC BỘ",
-        "GEMINI_LOCAL": "Gemini · MÔ HÌNH CỤC BỘ",
+        "GPT_LOCAL": "ChatGPT",
+        "GEMINI_LOCAL": "Gemini",
         "FILE": "Tệp đính kèm",
         "FILE_OUT": "Tệp tải về",
     }
@@ -225,9 +225,8 @@ def render_messages():
         if sender in ("GPT", "GEMINI", "GPT_LOCAL", "GEMINI_LOCAL"):
             content = capitalize_first_letter(content)
         if sender == "SYSTEM":
-            notice_lines = _wrap_display_text(content, max(12, terminal_width - 4))
-            for line in notice_lines:
-                result.append(("class:system", line + "\n"))
+            # Keep diagnostics in SQLite/history, but hide them from the live room.
+            continue
         elif sender in ("YOU", "FILE", "FILE_OUT"):
             result.append(("class:you", "Tệp đính kèm" if sender == "FILE" else display_name(sender)))
             result.append(("", ":\n"))
@@ -877,34 +876,12 @@ def _review_and_revise(
 
 
 def _ask_group_provider(ask_cloud, provider: str, sender: str) -> tuple[str | None, bool]:
-    """Try cloud once, then use loopback AI if that provider is unavailable."""
+    """Use cloud only in group mode; never stall for a slow phone-local model."""
     try:
         answer, _ = ask_cloud()
         return answer, True
     except Exception:
-        # Do not expose provider errors or retry a potentially billable cloud call.
-        pass
-
-    if stop_event.is_set():
-        return None, False
-    try:
-        answer, elapsed = offline_ai.ask(provider)
-        visible = _save_generated_files(answer, sender)
-        add_message(sender + "_LOCAL", visible or "(AI cục bộ đã xuất tệp ở mục bên dưới.)")
-        add_message(
-            "SYSTEM",
-            f"{display_name(sender)} đang dùng mô hình AI cục bộ "
-            f"(offline/local, không tính phí API; {elapsed:.1f}s). "
-            "Đây không phải phản hồi từ dịch vụ ChatGPT/Gemini trên đám mây."
-        )
-        return answer, False
-    except Exception as local_error:
-        add_message(
-            "SYSTEM",
-            f"{display_name(sender)} chưa trả lời được. "
-            "Dịch vụ online không khả dụng và AI cục bộ chưa chạy được. "
-            f"Chi tiết offline: {str(local_error)[:220]}"
-        )
+        # Keep provider diagnostics private; the visible reply uses only its name.
         return None, False
 
 
@@ -937,6 +914,11 @@ def run_group_turn(prompt: str, max_rounds: int = 1) -> None:
                     sender,
                     visible or f"({display_name(sender)} đã xuất tệp ở mục bên dưới.)"
                 )
+            elif raw is None:
+                add_message(
+                    sender,
+                    "Chưa nhận được phản hồi online. Kiểm tra kết nối mạng, API key và tên model."
+                )
 
     if stop_event.is_set():
         return
@@ -944,22 +926,9 @@ def run_group_turn(prompt: str, max_rounds: int = 1) -> None:
     gemini_raw, gemini_cloud = results.get("GEMINI", (None, False))
     if gpt_raw is None or gemini_raw is None:
         return
-    if not (gpt_cloud and gemini_cloud):
-        local_roles = []
-        if not gpt_cloud:
-            local_roles.append("ChatGPT")
-        if not gemini_cloud:
-            local_roles.append("Gemini")
-        add_message(
-            "SYSTEM",
-            "Lượt này chưa thể phản biện chéo: " + ", ".join(local_roles)
-            + " không kết nối được dịch vụ cloud. Câu trả lời cục bộ được đánh dấu riêng."
-        )
-        return
-
-    _review_and_revise("GEMINI", "GPT", prompt, gpt_raw, max_rounds)
-    _review_and_revise("GPT", "GEMINI", prompt, gemini_raw, max_rounds)
-
+    # Fast path: only the two parallel first-pass answers.
+    # Automatic cross-review added several sequential API calls and delayed later questions.
+    return
 
 
 def _ask_agent_with_fallback(ask_ai, provider: str, sender: str) -> None:
@@ -1002,26 +971,15 @@ def _ai_worker() -> None:
                 return
             if stop_event.is_set():
                 continue
-            configured = secrets_store.configured_status()
-            if configured.get("openai") and configured.get("gemini"):
-                try:
-                    run_group_turn(prompt)
-                except Exception as exc:
-                    add_message(
-                        "SYSTEM",
-                        "Quy trình phản biện GPT–Gemini chưa hoàn tất: "
-                        + str(exc)[:260]
-                        + ". Không đánh dấu thống nhất; kiểm tra /status và /budget."
-                    )
-            else:
+            try:
+                # Always use parallel cloud providers. Never fall back to slow
+                # phone-local inference in this chat mode.
+                run_group_turn(prompt)
+            except Exception:
                 add_message(
-                    "SYSTEM",
-                    "Thiếu một trong hai API key; chuyển sang chế độ trả lời riêng, "
-                    "không chạy quy trình phản biện hai AI."
+                    "GPT",
+                    "Quy trình trả lời gặp lỗi. Kiểm tra /status và /budget."
                 )
-                _ask_agent_with_fallback(ask_chatgpt, "openai", "GPT")
-                if not stop_event.is_set():
-                    _ask_agent_with_fallback(ask_gemini, "gemini", "GEMINI")
         finally:
             task_queue.task_done()
 
