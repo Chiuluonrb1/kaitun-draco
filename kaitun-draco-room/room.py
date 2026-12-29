@@ -7,7 +7,11 @@ import queue
 import re
 import os
 import shutil
+import subprocess
+import sys
 import threading
+import zipfile
+import xml.etree.ElementTree as ET
 import unicodedata
 import urllib.error
 import urllib.request
@@ -53,7 +57,8 @@ SYSTEM_PROMPT = (
     "khi cần thay toàn bộ file. Chỉ commit patch hoàn chỉnh; bridge sẽ quét secret, compile và chạy "
     "toàn bộ test trên đúng snapshot GitHub trước khi ghi commit. Báo đúng SHA nếu commit thành công; "
     "không tuyên bố thành công nếu công cụ trả lỗi. Không đọc khóa, dữ liệu cá nhân, database, log, "
-    "export hoặc tìm cách sửa nhánh main."
+    "export hoặc tìm cách sửa nhánh main. "
+    "Khi được yêu cầu tạo tệp, hãy xuất khối <<FILE: ten.ext>> rồi nội dung rồi <<END FILE>>."
 )
 
 messages: list[dict[str, Any]] = []
@@ -135,6 +140,8 @@ def display_name(sender: str) -> str:
         "GEMINI": "Gemini",
         "GPT_LOCAL": "ChatGPT · MÔ HÌNH CỤC BỘ",
         "GEMINI_LOCAL": "Gemini · MÔ HÌNH CỤC BỘ",
+        "FILE": "Tệp đính kèm",
+        "FILE_OUT": "Tệp tải về",
     }
     return names.get(sender, sender)
 
@@ -218,11 +225,12 @@ def render_messages():
                 if index:
                     result.append(("", " " * 12))
                 result.append(("class:system", line + "\n"))
-        elif sender == "YOU":
+        elif sender in ("YOU", "FILE", "FILE_OUT"):
             result.append(("", f"[{timestamp}] "))
-            result.append(("class:you", display_name(sender)))
+            result.append(("class:you", "Tệp đính kèm" if sender == "FILE" else display_name(sender)))
             result.append(("", ":\n"))
-            for line in _wrap_display_text(content, max(12, terminal_width - 6)):
+            shown = content.splitlines()[0] if sender == "FILE" and content.splitlines() else content
+            for line in _wrap_display_text(shown, max(12, terminal_width - 6)):
                 result.append(("", "  " + line + "\n"))
         else:
             style_name = "class:gpt" if sender in ("GPT", "GPT_LOCAL") else "class:gemini"
@@ -274,12 +282,12 @@ def _conversation(provider: str) -> list[dict[str, str]]:
 
     for item in reversed(history):
         sender = str(item.get("sender", "")).upper()
-        if sender not in ("YOU", "GPT", "GEMINI", "GPT_LOCAL", "GEMINI_LOCAL"):
+        if sender not in ("YOU", "FILE", "GPT", "GEMINI", "GPT_LOCAL", "GEMINI_LOCAL"):
             continue
         content = str(item.get("content", "")).strip()
         if not content:
             continue
-        label = "Đại ca" if sender == "YOU" else display_name(sender)
+        label = "Đại ca" if sender == "YOU" else ("Tệp đính kèm" if sender == "FILE" else display_name(sender))
         text = f"{label}: {content}"
         encoded_size = len(text.encode("utf-8"))
         if used + encoded_size > MAX_CONTEXT_BYTES:
