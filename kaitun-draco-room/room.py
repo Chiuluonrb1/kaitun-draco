@@ -224,25 +224,18 @@ def render_messages():
         content = unicodedata.normalize("NFC", str(item.get("content", "")))
         if sender in ("GPT", "GEMINI", "GPT_LOCAL", "GEMINI_LOCAL"):
             content = capitalize_first_letter(content)
-        timestamp = format_timestamp(item.get("created_at"))
-
         if sender == "SYSTEM":
-            notice_lines = _wrap_display_text(content, max(12, terminal_width - 14))
-            result.append(("", f"[{timestamp}] • "))
-            for index, line in enumerate(notice_lines):
-                if index:
-                    result.append(("", " " * 12))
+            notice_lines = _wrap_display_text(content, max(12, terminal_width - 4))
+            for line in notice_lines:
                 result.append(("class:system", line + "\n"))
         elif sender in ("YOU", "FILE", "FILE_OUT"):
-            result.append(("", f"[{timestamp}] "))
             result.append(("class:you", "Tệp đính kèm" if sender == "FILE" else display_name(sender)))
             result.append(("", ":\n"))
             shown = content.splitlines()[0] if sender == "FILE" and content.splitlines() else content
-            for line in _wrap_display_text(shown, max(12, terminal_width - 6)):
+            for line in _wrap_display_text(shown, max(12, terminal_width - 2)):
                 result.append(("", "  " + line + "\n"))
         else:
             style_name = "class:gpt" if sender in ("GPT", "GPT_LOCAL") else "class:gemini"
-            result.append(("", f"[{timestamp}] "))
             result.append((style_name, display_name(sender) + "\n"))
             result.append(("", "  ┌" + horizontal + "┐\n"))
             for line in _wrap_display_text(content, inner_width):
@@ -915,7 +908,7 @@ def _ask_group_provider(ask_cloud, provider: str, sender: str) -> tuple[str | No
         return None, False
 
 
-def run_group_turn(prompt: str, max_rounds: int = 3) -> None:
+def run_group_turn(prompt: str, max_rounds: int = 1) -> None:
     """Both AIs answer independently, then cross-check until agreement or the safe cap."""
     if not isinstance(max_rounds, int) or not 1 <= max_rounds <= 3:
         raise ValueError("Số vòng phản biện phải từ 1 đến 3 để giới hạn chi phí API.")
@@ -1705,7 +1698,7 @@ def build_app() -> Application:
         "you": "bold #00ffff",
         "gpt": "bold #00afff",
         "gemini": "bold #00ff00",
-        "system": "bold #ffff00",
+        "system": "#aaaaaa",
     })
     root = HSplit([
         Window(
