@@ -8,7 +8,6 @@ class Settings(BaseSettings):
     bind_port: int = Field(default=8000, validation_alias="HRB_BIND_PORT")
     log_level: str = Field(default="info", validation_alias="HRB_LOG_LEVEL")
     database_url: str = Field(default="sqlite:///./hrb-firewall-dev.db", validation_alias="HRB_DATABASE_URL")
-    redis_url: str = Field(default="redis://127.0.0.1:6379/0", validation_alias="HRB_REDIS_URL")
     jwt_secret: str = Field(default="", validation_alias="HRB_JWT_SECRET")
     encryption_key: str = Field(default="", validation_alias="HRB_ENCRYPTION_KEY")
     token_ttl_seconds: int = Field(default=900, validation_alias="HRB_TOKEN_TTL_SECONDS")

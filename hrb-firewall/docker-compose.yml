@@ -4,16 +4,13 @@ services:
     env_file:
       - ./server/.env
     environment:
-      HRB_ENV: development
-      HRB_DATABASE_URL: postgresql://hrb_app:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in root .env}@db:5432/hrb
-      HRB_REDIS_URL: redis://redis:6379/0
+      HRB_ENV: ${HRB_ENV:-development}
+      HRB_DATABASE_URL: postgresql+psycopg://hrb_app:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in root .env}@db:5432/hrb
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
       db:
         condition: service_healthy
-      redis:
-        condition: service_started
     restart: unless-stopped
   db:
     image: postgres:16-alpine
@@ -29,12 +26,5 @@ services:
       timeout: 5s
       retries: 5
     restart: unless-stopped
-  redis:
-    image: redis:7-alpine
-    command: ["redis-server", "--appendonly", "yes"]
-    volumes:
-      - hrb_redis:/data
-    restart: unless-stopped
 volumes:
   hrb_postgres:
-  hrb_redis:
