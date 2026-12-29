@@ -338,43 +338,52 @@ class GPTGeminiDebateTests(unittest.TestCase):
         self.assertFalse(room._gemini_agrees("Tôi đồng ý một phần."))
         self.assertFalse(room._gemini_agrees("[CẦN SỬA] Còn thiếu nguồn."))
 
-    def test_group_turn_runs_gpt_review_then_revision_until_agreement(self):
+    def test_both_ai_answer_independently_and_cross_review(self):
         import room
-        events = []
         direct_results = [
-            ("[CẦN SỬA] Cần nêu rõ giới hạn và nguồn.", 0.02),
-            ("Bản đã sửa, nêu rõ giới hạn.", 0.03),
-            ("[ĐỒNG Ý] Bản sửa đã xử lý điểm thiếu.", 0.02),
+            ("[CẦN SỬA] GPT cần nêu rõ giới hạn.", 0.02),
+            ("Bản GPT đã sửa.", 0.03),
+            ("[ĐỒNG Ý] Bản sửa đã đúng.", 0.02),
+            ("[ĐỒNG Ý] Câu trả lời Gemini đã đúng.", 0.02),
         ]
-
-        def direct(provider, system_text, user_text):
-            events.append(("review" if provider == "gemini" else "revision", user_text))
-            return direct_results.pop(0)
-
-        with patch.object(room, "ask_chatgpt", return_value=("Bản nháp ban đầu.", 0.01)) as initial, \
-             patch.object(room, "_ask_direct_text", side_effect=direct), \
+        with patch.object(room, "ask_chatgpt", return_value=("Bản GPT.", 0.01)) as gpt, \
+             patch.object(room, "ask_gemini", return_value=("Bản Gemini.", 0.01)) as gemini, \
+             patch.object(room, "_ask_direct_text", side_effect=direct_results) as direct, \
              patch.object(room, "add_message") as add:
-            room.run_group_turn("Hãy giải thích vấn đề.", max_rounds=2)
-
-        initial.assert_called_once_with()
-        self.assertEqual([event[0] for event in events], ["review", "revision", "review"])
+            room.run_group_turn("Hãy giải thích vấn đề.", max_rounds=1)
+        gpt.assert_called_once_with()
+        gemini.assert_called_once_with()
+        self.assertEqual(direct.call_count, 4)
         senders = [call.args[0] for call in add.call_args_list]
-        self.assertEqual(senders[:5], ["GPT", "SYSTEM", "GEMINI", "SYSTEM", "GPT"])
-        self.assertIn("đã thống nhất", add.call_args_list[-1].args[1])
+        self.assertEqual(senders[:3], ["GPT", "GEMINI", "GEMINI"])
+        self.assertIn("Phản biện", add.call_args_list[2].args[1])
+        self.assertEqual(senders[-1], "GPT")
 
-    def test_group_turn_reports_unresolved_disagreement_after_limit(self):
+    def test_both_ai_can_raise_disagreement_and_revise(self):
         import room
         direct_results = [
-            ("[CẦN SỬA] Vẫn thiếu bằng chứng.", 0.02),
-            ("Bản sửa lần một.", 0.03),
+            ("[CẦN SỬA] GPT còn thiếu bằng chứng.", 0.02),
+            ("GPT sửa lần một.", 0.03),
             ("[CẦN SỬA] Vẫn còn điểm chưa chắc.", 0.02),
-            ("Bản sửa lần hai.", 0.03),
+            ("[CẦN SỬA] Gemini chưa nêu điều kiện.", 0.02),
+            ("Gemini sửa lần một.", 0.03),
+            ("[CẦN SỬA] Cần kiểm chứng thêm.", 0.02),
         ]
-        with patch.object(room, "ask_chatgpt", return_value=("Bản nháp.", 0.01)), \
+        with patch.object(room, "ask_chatgpt", return_value=("Bản GPT.", 0.01)), \
+             patch.object(room, "ask_gemini", return_value=("Bản Gemini.", 0.01)), \
              patch.object(room, "_ask_direct_text", side_effect=direct_results), \
              patch.object(room, "add_message") as add:
-            room.run_group_turn("Câu hỏi kiểm tra.", max_rounds=2)
-        self.assertIn("chưa xác nhận thống nhất", add.call_args_list[-1].args[1])
+            room.run_group_turn("Câu hỏi kiểm tra.", max_rounds=1)
+        messages = [call.args[1] for call in add.call_args_list]
+        self.assertTrue(any("Vẫn còn điểm chưa thống nhất" in item for item in messages))
+        self.assertTrue(any("Phản biện câu trả lời của GEMINI" in item for item in messages))
+
+    def test_file_block_parser_extracts_filename_and_content(self):
+        import room
+        answer = "Đây là file.\\n<<FILE: hello.py>>\\nprint('xin chào')\\n<<END FILE>>\\nXong."
+        visible, files = room._extract_file_blocks(answer)
+        self.assertEqual(files, [("hello.py", "print('xin chào')")])
+        self.assertEqual(visible, "Đây là file.\\n\\nXong.")
 
 
 class VietnameseUnicodeAndChatDisplayTests(unittest.TestCase):
