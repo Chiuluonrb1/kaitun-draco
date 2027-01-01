@@ -334,6 +334,36 @@ class AIResponseParsingTests(unittest.TestCase):
         self.assertEqual((input_tokens, output_tokens), (90, 42))
 
 
+class ToolEnabledAgentTaskTests(unittest.TestCase):
+    def test_agent_task_uses_server_side_key_and_selected_provider_model(self):
+        import room
+
+        with patch.object(room.secrets_store, "load_keys", return_value={
+            "openai": "server-side-test-key"
+        }), patch.object(room, "_run_provider_with_tools",
+                         return_value=("Đã kiểm tra repo.", 0.01)) as run:
+            result = room.ask_provider_task("openai", "Rà soát module.")
+        self.assertEqual(result, ("Đã kiểm tra repo.", 0.01))
+        run.assert_called_once_with(
+            "openai", "server-side-test-key", room.OPENAI_MODEL,
+            task_prompt="Rà soát module."
+        )
+
+    def test_agent_task_rejects_empty_or_oversized_prompt(self):
+        import room
+
+        with self.assertRaisesRegex(ValueError, "rỗng hoặc vượt"):
+            room.ask_provider_task("gemini", " ")
+        with self.assertRaisesRegex(ValueError, "rỗng hoặc vượt"):
+            room.ask_provider_task("gemini", "x" * 12001)
+
+    def test_agent_task_rejects_unsupported_provider(self):
+        import room
+
+        with self.assertRaisesRegex(ValueError, "không được hỗ trợ"):
+            room.ask_provider_task("unknown", "Rà soát.")
+
+
 class GPTGeminiDebateTests(unittest.TestCase):
     def test_gemini_agreement_requires_explicit_marker(self):
         import room
