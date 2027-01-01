@@ -394,6 +394,29 @@ class CollaborativeCodeReviewTests(unittest.TestCase):
         self.assertIn("Kiểm tra độc lập trạng thái mới nhất", agent.call_args_list[3].args[1])
         self.assertGreaterEqual(add.call_count, 4)
 
+    def test_interrupt_after_review_prevents_verification_and_any_patch(self):
+        import room
+
+        original_interrupt = room.debate_interrupt
+        original_stop = room.stop_event
+        room.debate_interrupt = threading.Event()
+        room.stop_event = threading.Event()
+
+        def interrupt_after_review(provider, instruction):
+            room.debate_interrupt.set()
+            return "[CẦN SỬA] Có lỗi."
+
+        try:
+            with patch.object(room, "_agent_task", side_effect=interrupt_after_review) as agent, \\
+                 patch.object(room, "add_message"):
+                room._collaborative_code_review(
+                    "Sửa code repo.", "Bản GPT", "Bản Gemini"
+                )
+            self.assertEqual(agent.call_count, 1)
+        finally:
+            room.debate_interrupt = original_interrupt
+            room.stop_event = original_stop
+
     def test_reviewer_does_not_patch_when_author_disagrees(self):
         import room
 
