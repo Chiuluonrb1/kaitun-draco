@@ -926,9 +926,28 @@ def run_group_turn(prompt: str, max_rounds: int = 1) -> None:
     gemini_raw, gemini_cloud = results.get("GEMINI", (None, False))
     if gpt_raw is None or gemini_raw is None:
         return
-    # Fast path: only the two parallel first-pass answers.
-    # Automatic cross-review added several sequential API calls and delayed later questions.
-    return
+
+    # Each AI independently reviews the other's first draft. A reviewer must
+    # explicitly agree or the author revises; the reviewer checks the revision.
+    # The hard cap prevents an endless debate and records unresolved findings.
+    if stop_event.is_set():
+        return
+    _review_and_revise(
+        reviewer="GEMINI",
+        author="GPT",
+        prompt=prompt,
+        answer=gpt_raw,
+        max_rounds=max_rounds,
+    )
+    if stop_event.is_set():
+        return
+    _review_and_revise(
+        reviewer="GPT",
+        author="GEMINI",
+        prompt=prompt,
+        answer=gemini_raw,
+        max_rounds=max_rounds,
+    )
 
 
 def _ask_agent_with_fallback(ask_ai, provider: str, sender: str) -> None:
