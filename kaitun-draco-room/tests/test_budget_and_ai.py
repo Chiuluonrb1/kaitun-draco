@@ -406,6 +406,31 @@ class GPTGeminiDebateTests(unittest.TestCase):
         finally:
             room.debate_interrupt = original_interrupt
 
+    def test_new_user_message_sets_interrupt_and_is_queued_as_next_priority(self):
+        import queue
+        import room
+        import threading
+        from types import SimpleNamespace
+
+        old_box, old_queue = room.chat_box, room.task_queue
+        old_active, old_interrupt = room.debate_active, room.debate_interrupt
+        room.chat_box = SimpleNamespace(text="Yêu cầu mới của Đại ca")
+        room.task_queue = queue.Queue()
+        room.debate_active = threading.Event()
+        room.debate_active.set()
+        room.debate_interrupt = threading.Event()
+        try:
+            with patch.object(room, "add_message") as add:
+                room.send_message()
+            self.assertTrue(room.debate_interrupt.is_set())
+            self.assertEqual(room.task_queue.get_nowait(), "Yêu cầu mới của Đại ca")
+            senders = [call.args[0] for call in add.call_args_list]
+            self.assertEqual(senders, ["YOU", "GPT"])
+            self.assertIn("tạm dừng", add.call_args_list[1].args[1])
+        finally:
+            room.chat_box, room.task_queue = old_box, old_queue
+            room.debate_active, room.debate_interrupt = old_active, old_interrupt
+
     def test_debate_repeats_correction_until_explicit_agreement(self):
         import room
         direct_results = [
