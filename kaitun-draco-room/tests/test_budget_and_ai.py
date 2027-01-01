@@ -364,6 +364,53 @@ class ToolEnabledAgentTaskTests(unittest.TestCase):
             room.ask_provider_task("unknown", "Rà soát.")
 
 
+class CollaborativeCodeReviewTests(unittest.TestCase):
+    def test_repository_task_detection_is_explicit(self):
+        import room
+
+        self.assertTrue(room._is_repository_task("Rà soát code trong repo"))
+        self.assertTrue(room._is_repository_task("Sửa lỗi GitHub branch"))
+        self.assertFalse(room._is_repository_task("Giải thích định luật Newton"))
+
+    def test_gemini_repairs_only_after_gpt_confirms_finding(self):
+        import room
+
+        responses = [
+            "[CẦN SỬA] room.py dòng 10 có lỗi thật.",
+            "[XÁC NHẬN LỖI] Đã đọc file và xác nhận.",
+            "[ĐÃ SỬA] Commit abc123, Bridge báo test thành công.",
+            "[ĐÃ XÁC MINH] Đã đọc commit và patch đúng.",
+        ]
+        with patch.object(room, "_agent_task", side_effect=responses) as agent, \\
+             patch.object(room, "add_message") as add:
+            room._collaborative_code_review(
+                "Sửa lỗi code trong repo.", "Bản GPT", "Bản Gemini"
+            )
+
+        self.assertEqual(agent.call_count, 4)
+        self.assertIn("Reviewer đã được tác giả xác nhận", agent.call_args_list[2].args[1])
+        self.assertIn("Kiểm tra độc lập trạng thái mới nhất", agent.call_args_list[3].args[1])
+        self.assertGreaterEqual(add.call_count, 4)
+
+    def test_reviewer_does_not_patch_when_author_disagrees(self):
+        import room
+
+        responses = [
+            "[CẦN SỬA] Có thể có lỗi.",
+            "[PHẢN ĐỐI] Đọc file thực tế cho thấy không phải lỗi.",
+            "[ĐỒNG Ý] Không có lỗi.",
+        ]
+        with patch.object(room, "_agent_task", side_effect=responses) as agent:
+            room._collaborative_code_review(
+                "Kiểm tra code repo.", "Bản GPT", "Bản Gemini"
+            )
+
+        self.assertEqual(agent.call_count, 3)
+        self.assertFalse(any(
+            "được trực tiếp sửa" in call.args[1]
+            for call in agent.call_args_list
+        ))
+
 class GPTGeminiDebateTests(unittest.TestCase):
     def test_gemini_agreement_requires_explicit_marker(self):
         import room
