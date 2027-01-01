@@ -396,6 +396,7 @@ class CollaborativeCodeReviewTests(unittest.TestCase):
 
     def test_interrupt_after_review_prevents_verification_and_any_patch(self):
         import room
+        import threading
 
         original_interrupt = room.debate_interrupt
         original_stop = room.stop_event
@@ -407,8 +408,10 @@ class CollaborativeCodeReviewTests(unittest.TestCase):
             return "[CẦN SỬA] Có lỗi."
 
         try:
-            with patch.object(room, "_agent_task", side_effect=interrupt_after_review) as agent, \\
-                 patch.object(room, "add_message"):
+            with (
+                patch.object(room, "_agent_task", side_effect=interrupt_after_review) as agent,
+                patch.object(room, "add_message"),
+            ):
                 room._collaborative_code_review(
                     "Sửa code repo.", "Bản GPT", "Bản Gemini"
                 )
