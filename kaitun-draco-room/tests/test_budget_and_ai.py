@@ -393,7 +393,7 @@ class CollaborativeCodeReviewTests(unittest.TestCase):
 
         self.assertEqual(agent.call_count, 5)
         self.assertIn("Lỗi đã được tác giả xác nhận", agent.call_args_list[2].args[1])
-        self.assertIn("Kiểm tra độc lập trạng thái mới nhất", agent.call_args_list[3].args[1])
+        self.assertIn("Đọc trạng thái mới nhất bằng GitHub tools", agent.call_args_list[3].args[1])
         self.assertGreaterEqual(add.call_count, 4)
 
     def test_interrupt_after_review_prevents_verification_and_any_patch(self):
