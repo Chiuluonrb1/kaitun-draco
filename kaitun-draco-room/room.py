@@ -907,11 +907,12 @@ def _is_repository_task(prompt: str) -> bool:
     """Enable write-capable collaboration only for explicit repository/code work."""
     value = str(prompt).casefold()
     markers = (
-        "github", "repository", "repo", "mã nguồn", "code", "coding",
-        "sửa lỗi", "fix lỗi", "kiểm tra code", "rà soát code",
-        "commit", "pull request", "branch", "nhánh",
+        "github", "repository", "mã nguồn", "coding", "sửa lỗi", "fix lỗi",
+        "kiểm tra code", "rà soát code", "commit", "pull request", "branch", "nhánh",
     )
-    return any(marker in value for marker in markers)
+    if any(marker in value for marker in markers):
+        return True
+    return bool(re.search(r"(?<![a-z0-9_])(?:repo|code)(?![a-z0-9_])", value))
 
 
 def _agent_task(provider: str, instruction: str) -> str:
