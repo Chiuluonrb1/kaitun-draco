@@ -381,8 +381,10 @@ class CollaborativeCodeReviewTests(unittest.TestCase):
             "[ĐÃ SỬA] Commit abc123, Bridge báo test thành công.",
             "[ĐÃ XÁC MINH] Đã đọc commit và patch đúng.",
         ]
-        with patch.object(room, "_agent_task", side_effect=responses) as agent, \\
-             patch.object(room, "add_message") as add:
+        with (
+            patch.object(room, "_agent_task", side_effect=responses) as agent,
+            patch.object(room, "add_message") as add,
+        ):
             room._collaborative_code_review(
                 "Sửa lỗi code trong repo.", "Bản GPT", "Bản Gemini"
             )
