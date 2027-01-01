@@ -380,6 +380,7 @@ class CollaborativeCodeReviewTests(unittest.TestCase):
             "[XÁC NHẬN LỖI] Đã đọc file và xác nhận.",
             "[ĐÃ SỬA] Commit abc123, Bridge báo test thành công.",
             "[ĐÃ XÁC MINH] Đã đọc commit và patch đúng.",
+            "[ĐỒNG Ý] Đã kiểm tra độc lập bản Gemini, không có lỗi.",
         ]
         with (
             patch.object(room, "_agent_task", side_effect=responses) as agent,
@@ -389,7 +390,7 @@ class CollaborativeCodeReviewTests(unittest.TestCase):
                 "Sửa lỗi code trong repo.", "Bản GPT", "Bản Gemini"
             )
 
-        self.assertEqual(agent.call_count, 4)
+        self.assertEqual(agent.call_count, 5)
         self.assertIn("Reviewer đã được tác giả xác nhận", agent.call_args_list[2].args[1])
         self.assertIn("Kiểm tra độc lập trạng thái mới nhất", agent.call_args_list[3].args[1])
         self.assertGreaterEqual(add.call_count, 4)
@@ -452,6 +453,7 @@ class CollaborativeCodeReviewTests(unittest.TestCase):
             "[ĐÃ SỬA] Commit B.",
             "[CẦN SỬA] Bản sửa B vẫn còn lỗi C.",
             "[ĐỒNG Ý] Đã rà soát lại, không còn lỗi.",
+            "[ĐỒNG Ý] Đã rà soát bản Gemini, không có lỗi.",
         ]
         with (
             patch.object(room, "_agent_task", side_effect=responses) as agent,
@@ -461,7 +463,7 @@ class CollaborativeCodeReviewTests(unittest.TestCase):
                 "Sửa lỗi code repo.", "Bản GPT", "Bản Gemini", max_rounds=2
             )
 
-        self.assertEqual(agent.call_count, 8)
+        self.assertEqual(agent.call_count, 9)
         self.assertIn("Kiểm tra lại trạng thái mới nhất", agent.call_args_list[6].args[1])
         self.assertIn("VÒNG 2/2", agent.call_args_list[7].args[1])
         self.assertTrue(any(
