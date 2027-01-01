@@ -903,6 +903,125 @@ def _review_and_revise(
     return current_answer
 
 
+def _is_repository_task(prompt: str) -> bool:
+    """Enable write-capable collaboration only for explicit repository/code work."""
+    value = str(prompt).casefold()
+    markers = (
+        "github", "repository", "repo", "mã nguồn", "code", "coding",
+        "sửa lỗi", "fix lỗi", "kiểm tra code", "rà soát code",
+        "commit", "pull request", "branch", "nhánh",
+    )
+    return any(marker in value for marker in markers)
+
+
+def _agent_task(provider: str, instruction: str) -> str:
+    """Run one bounded tool-enabled task; tool bridge validates every write."""
+    answer, _cost = ask_provider_task(provider, instruction)
+    return answer.strip()
+
+
+def _collaborative_code_review(
+    prompt: str, gpt_answer: str, gemini_answer: str, max_rounds: int = 2
+) -> None:
+    """Run a finite evidence-led reviewer/author handoff for repository tasks."""
+    if not 1 <= max_rounds <= 2:
+        raise ValueError("Số vòng sửa mã phải từ 1 đến 2.")
+    roles = (
+        ("gemini", "GEMINI", "openai", "GPT", gpt_answer),
+        ("openai", "GPT", "gemini", "GEMINI", gemini_answer),
+    )
+    for reviewer_provider, reviewer_name, author_provider, author_name, draft in roles:
+        if stop_event.is_set() or debate_interrupt.is_set():
+            return
+        review = _agent_task(
+            reviewer_provider,
+            "Bạn là người rà soát độc lập, KHÔNG sửa hoặc commit ở bước này. "
+            "Hãy dùng github_list_files/github_read_file để kiểm tra repository thực tế "
+            "trên nhánh được cấp. Đối chiếu yêu cầu và bản làm bên dưới. "
+            "Trả dòng đầu [ĐỒNG Ý] nếu không có lỗi đáng kể; hoặc [CẦN SỬA] "
+            "kèm đường dẫn, vị trí, bằng chứng và nguyên nhân cụ thể. Không suy đoán.
+
+"
+            f"YÊU CẦU GỐC:\n{prompt}\n\nBẢN CỦA {author_name}:\n{draft}"
+        )
+        if stop_event.is_set() or debate_interrupt.is_set():
+            return
+        add_message(reviewer_name, f"Rà soát mã nguồn {author_name}:\n{review}")
+        if _gemini_agrees(review):
+            continue
+
+        verified = _agent_task(
+            author_provider,
+            "Bạn xác minh phản biện sau bằng cách đọc file thật qua GitHub tools. "
+            "Chưa được sửa/commit. Trả dòng đầu [XÁC NHẬN LỖI] nếu reviewer đúng, "
+            "hoặc [PHẢN ĐỐI] nếu sai, kèm đường dẫn/vị trí và bằng chứng. "
+            "Không được đồng ý cho xong.\n\n"
+            f"YÊU CẦU:\n{prompt}\n\nBẢN CẦN KIỂM TRA:\n{draft}\n\n"
+            f"PHẢN BIỆN:\n{review}"
+        )
+        if stop_event.is_set() or debate_interrupt.is_set():
+            return
+        add_message(author_name, f"Xác minh phản biện: \n{verified}")
+        if not verified.lstrip().startswith("[XÁC NHẬN LỖI]"):
+            continue
+
+        patch_result = _agent_task(
+            reviewer_provider,
+            "Reviewer đã được tác giả xác nhận là đúng. Bây giờ bạn được trực tiếp sửa "
+            "repository bằng github_edit_files hoặc github_commit_patch. Trước khi sửa, "
+            "đọc lại file và chỉ sửa đúng lỗi đã xác nhận. Bridge tự chạy compile và toàn bộ "
+            "unittest trước khi commit. Nếu test thất bại hoặc không đủ bằng chứng, không "
+            "cố commit; báo rõ. Sau khi gọi công cụ, báo SHA commit và kết quả test chỉ khi "
+            "công cụ thực sự trả về thành công.\n\n"
+            f"YÊU CẦU GỐC:\n{prompt}\n\nBẢN GỐC:\n{draft}\n\n"
+            f"PHẢN BIỆN ĐÃ ĐƯỢC XÁC NHẬN:\n{review}\n\n"
+            f"XÁC MINH CỦA TÁC GIẢ:\n{verified}"
+        )
+        if stop_event.is_set() or debate_interrupt.is_set():
+            return
+        add_message(reviewer_name, f"Kết quả sửa trực tiếp: \n{patch_result}")
+
+        final_check = _agent_task(
+            author_provider,
+            "Kiểm tra độc lập trạng thái mới nhất của nhánh bằng GitHub tools. "
+            "Đọc commit/file thật, kiểm tra thay đổi và kết quả test được Bridge trả về. "
+            "Trả [ĐÃ XÁC MINH] nếu patch có commit và đúng yêu cầu; "
+            "trả [CẦN SỬA] nếu phát hiện lỗi có bằng chứng; "
+            "trả [CHƯA XÁC MINH] nếu không đọc được commit hoặc thiếu dữ liệu. "
+            "Không tự nhận test đã chạy nếu không có bằng chứng.\n\n"
+            f"YÊU CẦU:\n{prompt}\n\nBÁO CÁO NGƯỜI SỬA:\n{patch_result}"
+        )
+        if stop_event.is_set() or debate_interrupt.is_set():
+            return
+        add_message(author_name, f"Kiểm tra sau sửa: \n{final_check}")
+        if final_check.lstrip().startswith("[ĐÃ XÁC MINH]"):
+            continue
+        if final_check.lstrip().startswith("[CẦN SỬA]"):
+            # The next bounded round starts with the original reviewer as author
+            # of a correction only after the other model independently confirms it.
+            confirm = _agent_task(
+                reviewer_provider,
+                "Xác minh phản hồi sau sửa dưới đây bằng cách đọc trạng thái mới nhất. "
+                "Chỉ trả [XÁC NHẬN LỖI] khi đúng, hoặc [PHẢN ĐỐI] kèm bằng chứng. "
+                "Chưa sửa ở bước này.\n\n" + final_check
+            )
+            if stop_event.is_set() or debate_interrupt.is_set():
+                return
+            add_message(reviewer_name, f"Xác minh lỗi sau sửa: \n{confirm}")
+            if confirm.lstrip().startswith("[XÁC NHẬN LỖI]"):
+                repair = _agent_task(
+                    author_provider,
+                    "GPT/Gemini kia đã xác nhận lỗi thực tế. Sửa trực tiếp lỗi này "
+                    "bằng GitHub tools, chạy Bridge validation, và chỉ báo commit SHA "
+                    "nếu công cụ trả thành công. Nếu không thể sửa an toàn, dừng và nêu lý do.\n\n"
+                    f"YÊU CẦU GỐC:\n{prompt}\n\nLỖI ĐƯỢC XÁC NHẬN:\n{final_check}"
+                )
+                if stop_event.is_set() or debate_interrupt.is_set():
+                    return
+                add_message(author_name, f"Vòng sửa bổ sung: \n{repair}")
+        return
+
+
 def _ask_group_provider(ask_cloud, provider: str, sender: str) -> tuple[str | None, bool]:
     """Prefer cloud inference, then use the matching local persona when offline."""
     try:
@@ -967,29 +1086,27 @@ def run_group_turn(prompt: str, max_rounds: int = 1) -> None:
         )
         return
 
-    # Each AI independently reviews the other's first draft. A reviewer must
-    # explicitly agree or the author revises; the reviewer checks the revision.
-    # A new user message interrupts this loop; never start another review turn.
+    # Repository edits use a stricter tool-enabled handoff; ordinary chat keeps
+    # the bounded text review flow. New user messages interrupt either workflow.
     if stop_event.is_set() or debate_interrupt.is_set():
         return
     debate_active.set()
     try:
-        _review_and_revise(
-            reviewer="GEMINI",
-            author="GPT",
-            prompt=prompt,
-            answer=gpt_raw,
-            max_rounds=max_rounds,
-        )
-        if stop_event.is_set() or debate_interrupt.is_set():
-            return
-        _review_and_revise(
-            reviewer="GPT",
-            author="GEMINI",
-            prompt=prompt,
-            answer=gemini_raw,
-            max_rounds=max_rounds,
-        )
+        if _is_repository_task(prompt):
+            _collaborative_code_review(
+                prompt, gpt_raw, gemini_raw, max_rounds=min(max_rounds, 2)
+            )
+        else:
+            _review_and_revise(
+                reviewer="GEMINI", author="GPT", prompt=prompt,
+                answer=gpt_raw, max_rounds=max_rounds,
+            )
+            if stop_event.is_set() or debate_interrupt.is_set():
+                return
+            _review_and_revise(
+                reviewer="GPT", author="GEMINI", prompt=prompt,
+                answer=gemini_raw, max_rounds=max_rounds,
+            )
     finally:
         debate_active.clear()
         debate_interrupt.clear()
