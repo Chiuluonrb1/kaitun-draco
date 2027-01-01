@@ -371,6 +371,7 @@ class CollaborativeCodeReviewTests(unittest.TestCase):
         self.assertTrue(room._is_repository_task("Rà soát code trong repo"))
         self.assertTrue(room._is_repository_task("Sửa lỗi GitHub branch"))
         self.assertFalse(room._is_repository_task("Giải thích định luật Newton"))
+        self.assertFalse(room._is_repository_task("Hãy decode đoạn văn này và report kết quả"))
 
     def test_gemini_repairs_only_after_gpt_confirms_finding(self):
         import room
