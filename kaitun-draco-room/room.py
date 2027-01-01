@@ -939,9 +939,7 @@ def _collaborative_code_review(
             "Hãy dùng github_list_files/github_read_file để kiểm tra repository thực tế "
             "trên nhánh được cấp. Đối chiếu yêu cầu và bản làm bên dưới. "
             "Trả dòng đầu [ĐỒNG Ý] nếu không có lỗi đáng kể; hoặc [CẦN SỬA] "
-            "kèm đường dẫn, vị trí, bằng chứng và nguyên nhân cụ thể. Không suy đoán.
-
-"
+            "kèm đường dẫn, vị trí, bằng chứng và nguyên nhân cụ thể. Không suy đoán.\\n\\n"
             f"YÊU CẦU GỐC:\n{prompt}\n\nBẢN CỦA {author_name}:\n{draft}"
         )
         if stop_event.is_set() or debate_interrupt.is_set():
