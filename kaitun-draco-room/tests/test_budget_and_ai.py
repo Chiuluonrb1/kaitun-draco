@@ -378,6 +378,31 @@ class GPTGeminiDebateTests(unittest.TestCase):
         self.assertTrue(any("Vẫn còn điểm chưa thống nhất" in item for item in messages))
         self.assertTrue(any("Phản biện câu trả lời của GEMINI" in item for item in messages))
 
+    def test_new_user_interrupt_stops_the_current_cross_review(self):
+        import room
+        import threading
+
+        original_interrupt = room.debate_interrupt
+        room.debate_interrupt = threading.Event()
+
+        def interrupt_during_review(*args, **kwargs):
+            room.debate_interrupt.set()
+            return "[CẦN SỬA] Cần kiểm tra thêm.", 0.01
+
+        try:
+            with patch.object(room, "ask_chatgpt", return_value=("Bản GPT.", 0.01)), \
+                 patch.object(room, "ask_gemini", return_value=("Bản Gemini.", 0.01)), \
+                 patch.object(room, "_ask_direct_text", side_effect=interrupt_during_review) as direct, \
+                 patch.object(room, "add_message") as add:
+                room.run_group_turn("Yêu cầu ban đầu.", max_rounds=3)
+            direct.assert_called_once()
+            self.assertFalse(room.debate_active.is_set())
+            self.assertFalse(room.debate_interrupt.is_set())
+            self.assertFalse(any("Phản biện câu trả lời" in call.args[1]
+                                 for call in add.call_args_list))
+        finally:
+            room.debate_interrupt = original_interrupt
+
     def test_debate_repeats_correction_until_explicit_agreement(self):
         import room
         direct_results = [
