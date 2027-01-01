@@ -439,6 +439,45 @@ class CollaborativeCodeReviewTests(unittest.TestCase):
             for call in agent.call_args_list
         ))
 
+
+    def test_author_repair_gets_independent_recheck_and_next_bounded_round(self):
+        import room
+
+        responses = [
+            "[CẦN SỬA] Có lỗi A.",
+            "[XÁC NHẬN LỖI] Lỗi A đúng.",
+            "[ĐÃ SỬA] Commit A.",
+            "[CẦN SỬA] Vẫn còn lỗi B.",
+            "[XÁC NHẬN LỖI] Lỗi B đúng.",
+            "[ĐÃ SỬA] Commit B.",
+            "[CẦN SỬA] Bản sửa B vẫn còn lỗi C.",
+            "[ĐỒNG Ý] Đã rà soát lại, không còn lỗi.",
+        ]
+        with (
+            patch.object(room, "_agent_task", side_effect=responses) as agent,
+            patch.object(room, "add_message") as add,
+        ):
+            room._collaborative_code_review(
+                "Sửa lỗi code repo.", "Bản GPT", "Bản Gemini", max_rounds=2
+            )
+
+        self.assertEqual(agent.call_count, 8)
+        self.assertIn("Kiểm tra lại trạng thái mới nhất", agent.call_args_list[6].args[1])
+        self.assertIn("VÒNG 2/2", agent.call_args_list[7].args[1])
+        self.assertTrue(any(
+            "Kiểm tra độc lập sau sửa bổ sung" in call.args[1]
+            for call in add.call_args_list
+        ))
+
+    def test_collaborative_review_rejects_invalid_round_limits(self):
+        import room
+
+        for value in (0, 3, True):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                room._collaborative_code_review(
+                    "Sửa code repo.", "Bản GPT", "Bản Gemini", max_rounds=value
+                )
+
 class GPTGeminiDebateTests(unittest.TestCase):
     def test_gemini_agreement_requires_explicit_marker(self):
         import room
