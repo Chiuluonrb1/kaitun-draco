@@ -392,7 +392,7 @@ class CollaborativeCodeReviewTests(unittest.TestCase):
             )
 
         self.assertEqual(agent.call_count, 5)
-        self.assertIn("Reviewer đã được tác giả xác nhận", agent.call_args_list[2].args[1])
+        self.assertIn("Lỗi đã được tác giả xác nhận", agent.call_args_list[2].args[1])
         self.assertIn("Kiểm tra độc lập trạng thái mới nhất", agent.call_args_list[3].args[1])
         self.assertGreaterEqual(add.call_count, 4)
 
