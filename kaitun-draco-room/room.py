@@ -227,7 +227,9 @@ def render_messages():
         if sender in ("GPT", "GEMINI", "GPT_LOCAL", "GEMINI_LOCAL"):
             content = capitalize_first_letter(content)
         if sender == "SYSTEM":
-            # Keep diagnostics in SQLite/history, but hide them from the live room.
+            # Show safe user-facing confirmations, but keep technical diagnostics hidden.
+            if content.startswith(("Đã lưu lịch sử", "Đã xóa lịch sử", "Đã xóa tin nhắn")):
+                result.append(("", "• " + content + "\n"))
             continue
         elif sender in ("YOU", "FILE", "FILE_OUT"):
             result.append(("class:you", "Tệp đính kèm" if sender == "FILE" else display_name(sender)))
@@ -878,13 +880,19 @@ def _review_and_revise(
 
 
 def _ask_group_provider(ask_cloud, provider: str, sender: str) -> tuple[str | None, bool]:
-    """Use cloud only in group mode; never stall for a slow phone-local model."""
+    """Prefer cloud inference, then use the matching local persona when offline."""
     try:
         answer, _ = ask_cloud()
         return answer, True
     except Exception:
-        # Keep provider diagnostics private; the visible reply uses only its name.
-        return None, False
+        if stop_event.is_set():
+            return None, False
+        try:
+            answer, _elapsed = offline_ai.ask(provider)
+            return answer, False
+        except Exception:
+            # Keep provider diagnostics private; the visible reply uses only its name.
+            return None, False
 
 
 def run_group_turn(prompt: str, max_rounds: int = 1) -> None:
@@ -894,39 +902,45 @@ def run_group_turn(prompt: str, max_rounds: int = 1) -> None:
     if stop_event.is_set():
         return
 
-    # Start both providers together, but publish each answer as soon as that
-    # provider finishes. Never hold the faster answer while waiting for the slower one.
+    # Call GPT first, then check shutdown before starting Gemini. This makes
+    # exit/interruption deterministic and still avoids local inference unless needed.
     results: dict[str, tuple[str | None, bool]] = {}
-    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="kaitun-provider") as pool:
-        futures = {
-            pool.submit(_ask_group_provider, ask_chatgpt, "openai", "GPT"): "GPT",
-            pool.submit(_ask_group_provider, ask_gemini, "gemini", "GEMINI"): "GEMINI",
-        }
-        for future in as_completed(futures):
-            sender = futures[future]
-            try:
-                raw, cloud = future.result()
-            except Exception as exc:
-                raw, cloud = None, False
-                add_message("SYSTEM", f"{display_name(sender)} gặp lỗi: {str(exc)[:180]}")
-            results[sender] = (raw, cloud)
-            if raw is not None and cloud:
-                visible = _save_generated_files(raw, sender)
-                add_message(
-                    sender,
-                    visible or f"({display_name(sender)} đã xuất tệp ở mục bên dưới.)"
-                )
-            elif raw is None:
-                add_message(
-                    sender,
-                    "Chưa nhận được phản hồi online. Kiểm tra kết nối mạng, API key và tên model."
-                )
+    for ask_cloud, provider, sender in (
+        (ask_chatgpt, "openai", "GPT"),
+        (ask_gemini, "gemini", "GEMINI"),
+    ):
+        if stop_event.is_set():
+            break
+        try:
+            raw, cloud = _ask_group_provider(ask_cloud, provider, sender)
+        except Exception:
+            raw, cloud = None, False
+        results[sender] = (raw, cloud)
+        if raw is not None:
+            visible = _save_generated_files(raw, sender)
+            output_sender = sender if cloud else sender + "_LOCAL"
+            add_message(
+                output_sender,
+                visible or f"({display_name(output_sender)} đã xuất tệp ở mục bên dưới.)"
+            )
+        else:
+            add_message(
+                "SYSTEM",
+                f"{display_name(sender)} chưa trả lời được. Kiểm tra kết nối mạng, API key và máy chủ AI cục bộ."
+            )
 
     if stop_event.is_set():
         return
     gpt_raw, gpt_cloud = results.get("GPT", (None, False))
     gemini_raw, gemini_cloud = results.get("GEMINI", (None, False))
     if gpt_raw is None or gemini_raw is None:
+        add_message("SYSTEM", "Bỏ qua phản biện chéo vì chưa có đủ hai câu trả lời.")
+        return
+    if not gpt_cloud or not gemini_cloud:
+        add_message(
+            "SYSTEM",
+            "Bỏ qua phản biện chéo vì có ít nhất một AI đang chạy bằng mô hình cục bộ."
+        )
         return
 
     # Each AI independently reviews the other's first draft. A reviewer must
