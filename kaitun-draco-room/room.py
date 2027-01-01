@@ -573,8 +573,18 @@ def _tool_output(value: dict[str, Any]) -> str:
     return result
 
 
-def _run_provider_with_tools(provider: str, key: str, model: str) -> tuple[str, float]:
+def _run_provider_with_tools(
+    provider: str, key: str, model: str, task_prompt: str | None = None
+) -> tuple[str, float]:
+    """Run a normal turn or a focused tool-enabled agent task."""
     history = _conversation(provider)
+    if task_prompt:
+        if provider == "openai":
+            history.append({"role": "user", "content": task_prompt})
+        elif provider == "gemini":
+            history.append({"role": "user", "parts": [{"text": task_prompt}]})
+        else:
+            raise ValueError("Nhà cung cấp AI không được hỗ trợ.")
     total_cost = 0.0
     calls_used = 0
     for _ in range(MAX_GITHUB_TOOL_ROUNDS):
@@ -687,6 +697,20 @@ def ask_provider(provider: str) -> tuple[str, float]:
         raise ValueError("Nhà cung cấp AI không được hỗ trợ.")
     return _run_provider_with_tools(provider, key, model)
 
+
+
+def ask_provider_task(provider: str, task_prompt: str) -> tuple[str, float]:
+    """Run a bounded GitHub-tool agent task using server-side credentials."""
+    if provider not in ("openai", "gemini"):
+        raise ValueError("Nhà cung cấp AI không được hỗ trợ.")
+    if not isinstance(task_prompt, str) or not task_prompt.strip() or len(task_prompt) > 12000:
+        raise ValueError("Nhiệm vụ agent rỗng hoặc vượt giới hạn 12 KB.")
+    keys = secrets_store.load_keys()
+    key = keys.get(provider, "")
+    if not key:
+        raise RuntimeError("Chưa cấu hình khóa " + provider.upper() + ".")
+    model = OPENAI_MODEL if provider == "openai" else GEMINI_MODEL
+    return _run_provider_with_tools(provider, key, model, task_prompt=task_prompt)
 
 
 def ask_chatgpt() -> tuple[str, float]:
