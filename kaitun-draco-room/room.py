@@ -71,6 +71,8 @@ messages: list[dict[str, Any]] = []
 messages_lock = threading.RLock()
 task_queue: queue.Queue[str | None] = queue.Queue()
 stop_event = threading.Event()
+debate_active = threading.Event()
+debate_interrupt = threading.Event()
 app: Application | None = None
 chat_box: TextArea | None = None
 message_view: Window | None = None
@@ -834,10 +836,10 @@ def _review_and_revise(
     current_answer = answer
     last_review = ""
     for round_number in range(1, max_rounds + 1):
-        if stop_event.is_set():
+        if stop_event.is_set() or debate_interrupt.is_set():
             return current_answer
         review = _review_one_answer(reviewer, author, prompt, current_answer)
-        if stop_event.is_set():
+        if stop_event.is_set() or debate_interrupt.is_set():
             return current_answer
         if _gemini_agrees(review):
             return current_answer
@@ -846,7 +848,7 @@ def _review_and_revise(
             reviewer,
             f"Phản biện câu trả lời của {author} (vòng {round_number}/{max_rounds}):\n{review}",
         )
-        if stop_event.is_set():
+        if stop_event.is_set() or debate_interrupt.is_set():
             return current_answer
         revised_raw, _ = _ask_direct_text(
             "openai" if author == "GPT" else "gemini",
@@ -861,10 +863,10 @@ def _review_and_revise(
         add_message(author, revised_visible or "(Đã cập nhật tệp ở mục bên dưới.)")
         current_answer = revised_raw
 
-    if stop_event.is_set():
+    if stop_event.is_set() or debate_interrupt.is_set():
         return current_answer
     final_review = _review_one_answer(reviewer, author, prompt, current_answer)
-    if stop_event.is_set():
+    if stop_event.is_set() or debate_interrupt.is_set():
         return current_answer
     if not _gemini_agrees(final_review):
         add_message(
@@ -929,25 +931,30 @@ def run_group_turn(prompt: str, max_rounds: int = 1) -> None:
 
     # Each AI independently reviews the other's first draft. A reviewer must
     # explicitly agree or the author revises; the reviewer checks the revision.
-    # The hard cap prevents an endless debate and records unresolved findings.
-    if stop_event.is_set():
+    # A new user message interrupts this loop; never start another review turn.
+    if stop_event.is_set() or debate_interrupt.is_set():
         return
-    _review_and_revise(
-        reviewer="GEMINI",
-        author="GPT",
-        prompt=prompt,
-        answer=gpt_raw,
-        max_rounds=max_rounds,
-    )
-    if stop_event.is_set():
-        return
-    _review_and_revise(
-        reviewer="GPT",
-        author="GEMINI",
-        prompt=prompt,
-        answer=gemini_raw,
-        max_rounds=max_rounds,
-    )
+    debate_active.set()
+    try:
+        _review_and_revise(
+            reviewer="GEMINI",
+            author="GPT",
+            prompt=prompt,
+            answer=gpt_raw,
+            max_rounds=max_rounds,
+        )
+        if stop_event.is_set() or debate_interrupt.is_set():
+            return
+        _review_and_revise(
+            reviewer="GPT",
+            author="GEMINI",
+            prompt=prompt,
+            answer=gemini_raw,
+            max_rounds=max_rounds,
+        )
+    finally:
+        debate_active.clear()
+        debate_interrupt.clear()
 
 
 def _ask_agent_with_fallback(ask_ai, provider: str, sender: str) -> None:
@@ -1653,6 +1660,13 @@ def send_message() -> None:
         return
     chat_box.text = ""
     add_message("YOU", value)
+    if debate_active.is_set():
+        debate_interrupt.set()
+        add_message(
+            "GPT",
+            "Đã tạm dừng vòng phản biện hiện tại để ưu tiên tin nhắn mới của Đại ca. "
+            "Sau khi xử lý yêu cầu mới, Đại ca có thể bảo tiếp tục hoặc bỏ qua phần đang dở."
+        )
     task_queue.put(value)
 
 
